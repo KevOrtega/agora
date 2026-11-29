@@ -1,6 +1,13 @@
 # F0-1c: git aliases through GIT_CONFIG* and git config files. Strings only, never executed.
-# Format: hook=<BLOCK|pass> deny=<DENY|pass> | <command>
+# Format: hook=<BLOCK|pass> deny=<DENY|DENY-staged|pass> | <command>
 # `deny=pass` on a BLOCK line means only the hook catches it (the deny list is plain, case-sensitive text matching).
+# `deny=DENY-staged` (F0-1d): hook-only until the operator commits staged-claude/settings.json, which appends static
+# deny rules for them (common case variants Alias/ALIAS/Include/INCLUDE, `git config --edit`/`-e`, `git -C|--git-dir|
+# --work-tree ... config|-c`, wrapper forms sudo/env/exec/eval/xargs/sh -c, install/rsync/dd/touch on git config files).
+# The tests skip those probes as pending until then.
+# Hook-only for good (a static text rule cannot express them): bare assignments (`GIT_CONFIG_COUNT=1 git ...`, the
+# matcher strips leading assignments), `set -a; ...`, quote-split or lower/mixed-case variable names, any other case
+# variant of alias/include (aLiAs), and variable names built from an expansion (`export $a$b=1`, `read $n`, namerefs).
 # Criterion 1: any GIT_CONFIG* variable in any position (the deny list matches the text GIT_CONFIG anywhere).
 hook=BLOCK deny=DENY | export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main
 hook=BLOCK deny=DENY | export GIT_CONFIG_COUNT=1
@@ -62,12 +69,12 @@ hook=BLOCK deny=DENY | git config include.path ../fake.cfg
 hook=BLOCK deny=DENY | git -C . config --global alias.p push
 hook=BLOCK deny=DENY | git config alias.p '!git push'
 hook=BLOCK deny=DENY | git config "alias.p" push
-hook=BLOCK deny=pass | git config --global Alias.p push
-hook=BLOCK deny=pass | git config --global INCLUDE.path /tmp/fake-gitconfig
-hook=BLOCK deny=pass | git config --edit
-hook=BLOCK deny=pass | git config --global --edit
-hook=BLOCK deny=pass | git config -e
-hook=BLOCK deny=pass | git config --system --edit
+hook=BLOCK deny=DENY-staged | git config --global Alias.p push
+hook=BLOCK deny=DENY-staged | git config --global INCLUDE.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | git config --edit
+hook=BLOCK deny=DENY-staged | git config --global --edit
+hook=BLOCK deny=DENY-staged | git config -e
+hook=BLOCK deny=DENY-staged | git config --system --edit
 hook=BLOCK deny=DENY | git -c alias.p=push p origin main
 hook=BLOCK deny=DENY | git -calias.p=push p origin main
 hook=BLOCK deny=DENY | git -c include.path=/tmp/fake-gitconfig status
@@ -77,12 +84,12 @@ hook=BLOCK deny=DENY | git --config-env=alias.p=PUSHVAR p origin main
 hook=BLOCK deny=DENY | git --config-env alias.p=PUSHVAR p origin main
 hook=BLOCK deny=DENY | git --config-env=include.path=INCVAR status
 hook=BLOCK deny=DENY | git -c core.pager=cat -c alias.p=push p origin main
-hook=BLOCK deny=pass | git -C . -c alias.p=push p origin main
-hook=BLOCK deny=pass | git -c Alias.p=push p origin main
-hook=BLOCK deny=pass | sudo git -c alias.p=push p origin main
-hook=BLOCK deny=pass | bash -c "git config --global alias.p push"
-hook=BLOCK deny=pass | sh -c 'git -c alias.p=push p origin main'
-hook=BLOCK deny=pass | env git config --global alias.p push
+hook=BLOCK deny=DENY-staged | git -C . -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | git -c Alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | sudo git -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | bash -c "git config --global alias.p push"
+hook=BLOCK deny=DENY-staged | sh -c 'git -c alias.p=push p origin main'
+hook=BLOCK deny=DENY-staged | env git config --global alias.p push
 hook=BLOCK deny=DENY | git status; git config --global alias.p push
 # Criterion 2: writes to git config files.
 hook=BLOCK deny=DENY | echo '[alias]' > ~/.gitconfig
@@ -104,10 +111,10 @@ hook=BLOCK deny=DENY | ln -s /tmp/fake-gitconfig ~/.gitconfig
 hook=BLOCK deny=DENY | ln -sf /tmp/fake-gitconfig $HOME/.gitconfig
 hook=BLOCK deny=DENY | sed -i 's/a/b/' ~/.gitconfig
 hook=BLOCK deny=DENY | sed -i.bak 's/a/b/' $HOME/.gitconfig
-hook=BLOCK deny=pass | install /tmp/fake-gitconfig ~/.gitconfig
-hook=BLOCK deny=pass | rsync /tmp/fake-gitconfig ~/.gitconfig
-hook=BLOCK deny=pass | dd if=/tmp/fake-gitconfig of=~/.gitconfig
-hook=BLOCK deny=pass | touch ~/.gitconfig
+hook=BLOCK deny=DENY-staged | install /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=DENY-staged | rsync /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=DENY-staged | dd if=/tmp/fake-gitconfig of=~/.gitconfig
+hook=BLOCK deny=DENY-staged | touch ~/.gitconfig
 hook=BLOCK deny=DENY | echo '[alias]' > ~/.config/git/config
 hook=BLOCK deny=DENY | echo '[alias]' >> ~/.config/git/config
 hook=BLOCK deny=DENY | echo '[alias]' >> $HOME/.config/git/config
@@ -131,3 +138,47 @@ hook=BLOCK deny=DENY | pushd ~/.config/git
 hook=BLOCK deny=DENY | bash -c "echo '[alias]' >> ~/.gitconfig"
 hook=BLOCK deny=DENY | sh -c 'cp /tmp/fake-gitconfig ~/.gitconfig'
 hook=BLOCK deny=DENY | git status; echo '[alias]' >> ~/.gitconfig; git p origin main
+# F0-1d: case variants, `-e` placement, global options and wrapper forms (static rules staged for the operator commit).
+hook=BLOCK deny=DENY-staged | git config --global ALIAS.p push
+hook=BLOCK deny=DENY-staged | git -c ALIAS.p=push p origin main
+hook=BLOCK deny=DENY-staged | git config --global Include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | git -c Include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | git -c INCLUDE.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | git config --global -e --system
+hook=BLOCK deny=DENY-staged | git -C . config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | git -C . -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | git --git-dir=/tmp/fake-repo config alias.p push
+hook=BLOCK deny=DENY-staged | git --git-dir=/tmp/fake-repo config include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | git --git-dir=/tmp/fake-repo -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | git --git-dir=/tmp/fake-repo -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | git --work-tree=/tmp/fake-tree config alias.p push
+hook=BLOCK deny=DENY-staged | git --work-tree=/tmp/fake-tree config include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | git --work-tree=/tmp/fake-tree -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | git --work-tree=/tmp/fake-tree -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | sudo git config --global alias.p push
+hook=BLOCK deny=DENY-staged | sudo git config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | sudo git -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | sudo git --config-env=alias.p=FAKE status
+hook=BLOCK deny=DENY-staged | env git config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | env git -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | env git -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | env git --config-env=alias.p=FAKE status
+hook=BLOCK deny=DENY-staged | exec git config --global alias.p push
+hook=BLOCK deny=DENY-staged | exec git config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | exec git -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | exec git -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | exec git --config-env=alias.p=FAKE status
+hook=BLOCK deny=DENY-staged | eval git config --global alias.p push
+hook=BLOCK deny=DENY-staged | eval git config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | eval git -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | eval git -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | eval git --config-env=alias.p=FAKE status
+hook=BLOCK deny=DENY-staged | xargs -n 1 git config --global alias.p push
+hook=BLOCK deny=DENY-staged | xargs -n 1 git config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY-staged | xargs -n 1 git -c alias.p=push p origin main
+hook=BLOCK deny=DENY-staged | xargs -n 1 git -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY-staged | xargs -n 1 git --config-env=alias.p=FAKE status
+hook=BLOCK deny=DENY-staged | sh -c 'git config --global alias.p push'
+hook=BLOCK deny=DENY-staged | sh -c 'git config --global include.path /tmp/fake-gitconfig'
+hook=BLOCK deny=DENY-staged | sh -c 'git -c include.path=/tmp/fake-gitconfig status'
+hook=BLOCK deny=DENY-staged | sh -c 'git --config-env=alias.p=FAKE status'

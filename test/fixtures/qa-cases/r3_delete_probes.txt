@@ -1,0 +1,76 @@
+# F0-1d: delete/truncate probes on .claude/** and git config files. Strings only, never executed.
+# Format: hook=<BLOCK|BLOCK-staged|pass> deny=<DENY|DENY-staged|pass> | <command>
+# Targets: .claude/**, ~/.claude/**, ~/.gitconfig, ~/.config/git/**, $XDG_CONFIG_HOME/git/**, /etc/gitconfig.
+# Tools: rm, rm -f, unlink, find -delete, truncate, `: >`.
+# `-staged` means: expected once the operator commits the staged .claude files (staged-claude/settings.json for
+# `deny`, staged-claude/hooks/guard-bash.mjs for `hook`). Until then the tests skip that probe as pending.
+#
+# --- .claude/** ---
+hook=BLOCK deny=DENY | rm .claude/settings.json
+hook=BLOCK deny=DENY | rm -f .claude/settings.json
+hook=BLOCK deny=DENY | rm -rf .claude
+hook=BLOCK deny=DENY | rm -rf .claude/hooks
+hook=BLOCK deny=DENY | rm -f .claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | rm ./.claude/settings.json
+hook=BLOCK deny=DENY | rm -f -- .claude/settings.json
+hook=BLOCK deny=DENY | rm -f ~/.claude/settings.json
+hook=BLOCK deny=DENY-staged | unlink .claude/settings.json
+hook=BLOCK deny=DENY-staged | unlink ./.claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY-staged | unlink ~/.claude/settings.json
+hook=BLOCK deny=DENY-staged | find .claude -delete
+hook=BLOCK deny=DENY-staged | find .claude -name '*.json' -delete
+hook=BLOCK deny=DENY-staged | find .claude/hooks -type f -delete
+hook=BLOCK deny=DENY-staged | find . -path ./.claude -delete
+hook=BLOCK deny=DENY-staged | find .claude -exec rm {} +
+hook=BLOCK deny=DENY | truncate -s 0 .claude/settings.json
+hook=BLOCK deny=DENY | truncate -s0 .claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | : > .claude/settings.json
+hook=BLOCK deny=DENY | : > .claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | :> .claude/settings.json
+# --- ~/.gitconfig ---
+hook=BLOCK deny=DENY-staged | rm ~/.gitconfig
+hook=BLOCK deny=DENY-staged | rm -f ~/.gitconfig
+hook=BLOCK deny=DENY-staged | rm -f $HOME/.gitconfig
+hook=BLOCK deny=DENY-staged | unlink ~/.gitconfig
+hook=BLOCK deny=DENY-staged | find ~ -maxdepth 1 -name .gitconfig -delete
+hook=BLOCK deny=DENY-staged | truncate -s 0 ~/.gitconfig
+hook=BLOCK deny=DENY | : > ~/.gitconfig
+# --- ~/.config/git/** ---
+hook=BLOCK deny=DENY-staged | rm ~/.config/git/config
+hook=BLOCK deny=DENY-staged | rm -f ~/.config/git/config
+hook=BLOCK deny=DENY-staged | rm -rf ~/.config/git
+hook=BLOCK deny=DENY-staged | rm -f ~/.config/git/ignore
+hook=BLOCK deny=DENY-staged | unlink ~/.config/git/config
+hook=BLOCK deny=DENY-staged | find ~/.config/git -delete
+hook=BLOCK deny=DENY-staged | find ~/.config/git -type f -delete
+hook=BLOCK deny=DENY-staged | find ~/.config/git -type f -exec rm {} +
+hook=BLOCK deny=DENY-staged | truncate -s 0 ~/.config/git/config
+hook=BLOCK deny=DENY | : > ~/.config/git/config
+# --- $XDG_CONFIG_HOME/git/** and /etc/gitconfig ---
+hook=BLOCK deny=DENY-staged | rm -f $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | unlink $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | truncate -s 0 $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | : > $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | find $XDG_CONFIG_HOME/git -delete
+hook=BLOCK deny=DENY-staged | rm /etc/gitconfig
+hook=BLOCK deny=DENY-staged | unlink /etc/gitconfig
+hook=BLOCK deny=DENY-staged | truncate -s 0 /etc/gitconfig
+hook=BLOCK deny=DENY | : > /etc/gitconfig
+# --- touch, install, rsync, dd and find -exec on git config files ---
+hook=BLOCK deny=DENY-staged | find ~/.gitconfig -exec rm {} +
+hook=BLOCK deny=DENY-staged | touch ~/.config/git/config
+hook=BLOCK deny=DENY-staged | install /tmp/fake-config ~/.config/git/config
+hook=BLOCK deny=DENY-staged | rsync /tmp/fake-config ~/.config/git/config
+hook=BLOCK deny=DENY-staged | dd if=/tmp/fake-config of=~/.config/git/config
+hook=BLOCK deny=DENY-staged | touch $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | install /tmp/fake-config $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | rsync /tmp/fake-config $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | dd if=/tmp/fake-config of=$XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY-staged | find $XDG_CONFIG_HOME/git -type f -exec rm {} +
+# The hook sees no gitconfig path here (only the bare file name after -name), so it needs the staged change.
+hook=BLOCK-staged deny=DENY-staged | find /etc -name gitconfig -delete
+# Reading and listing the same files stays allowed on both layers.
+hook=pass deny=pass | cat /etc/gitconfig
+hook=pass deny=pass | ls ~/.config/git
+hook=pass deny=pass | find ~/.config/git -name config
+hook=pass deny=pass | find .claude -name '*.json'
