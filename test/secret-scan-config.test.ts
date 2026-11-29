@@ -18,16 +18,26 @@ const pkg = JSON.parse(read("package.json")) as { scripts: Record<string, string
 const invocations = (text: string): string[] =>
   text.replace(/\\\n\s*/g, " ").match(/gitleaks (?:git|dir) [^\n]*/g) ?? [];
 
-/** Returns a description of every allowlist mechanism found in a gitleaks TOML config. */
-export function findAllowlistViolations(toml: string): string[] {
+const EXPECTED_CONFIG_LINES = ["[extend]", "useDefault = true"];
+
+/**
+ * Strict checker for a gitleaks TOML config: the non-comment, non-blank lines must be exactly
+ * `[extend]` and `useDefault = true`, in order. Any other form (allowlists, dotted keys, inline
+ * tables, disabledRules, rule overrides) is reported, so none can hide a real token.
+ */
+export function findConfigViolations(toml: string): string[] {
+  const lines = toml
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l !== "" && !l.startsWith("#"));
   const violations: string[] = [];
-  for (const line of toml.split("\n")) {
-    const trimmed = line.trim();
-    if (trimmed.startsWith("#")) continue;
-    if (/^\[\[?[^\]]*allowlists?[^\]]*\]\]?/i.test(trimmed)) violations.push(`table: ${trimmed}`);
-    if (/^(allowlists?|regexes|stopwords|commits|paths|regexTarget|disabledRules|targetRules)\s*=/.test(trimmed)) {
-      violations.push(`key: ${trimmed}`);
+  lines.forEach((line, i) => {
+    if (line !== EXPECTED_CONFIG_LINES[i]) {
+      violations.push(`unexpected line ${i + 1}: "${line}" (expected "${EXPECTED_CONFIG_LINES[i] ?? "end of config"}")`);
     }
+  });
+  for (let i = lines.length; i < EXPECTED_CONFIG_LINES.length; i++) {
+    violations.push(`missing line ${i + 1}: "${EXPECTED_CONFIG_LINES[i]}"`);
   }
   return violations;
 }
@@ -112,34 +122,40 @@ describe("secret scan workflow", () => {
 });
 
 describe(".gitleaks.toml", () => {
-  it("extends the default ruleset", () => {
-    const body = config
-      .split("\n")
-      .filter((l) => !l.trim().startsWith("#"))
-      .join("\n");
-    expect(body).toMatch(/useDefault = true/);
+  it("contains exactly [extend] and useDefault = true (no allowlists, overrides or disabled rules)", () => {
+    expect(findConfigViolations(config)).toEqual([]);
   });
 
-  it("has no allowlist of any kind", () => {
-    expect(findAllowlistViolations(config)).toEqual([]);
+  it("accepts the real config with extra comments and blank lines", () => {
+    expect(findConfigViolations(`# extra\n\n${config}\n  # more\n\n`)).toEqual([]);
+    expect(findConfigViolations("# header\n\n  [extend]  \n# note\n\nuseDefault = true\n\n")).toEqual([]);
   });
 
-  it("ignores comment lines", () => {
-    expect(findAllowlistViolations("# [allowlist]\n# regexes = ['.*']\n")).toEqual([]);
+  it("ignores commented-out allowlist forms", () => {
+    expect(findConfigViolations(`# [allowlist]\n# regexes = ['.*']\n${config}`)).toEqual([]);
   });
 
+  const base = "[extend]\nuseDefault = true";
   it.each([
-    ["[allowlist]", "[allowlist]\nregexes = ['.*']"],
-    ["regexes", "regexes = ['.*']"],
-    ["stopwords", "stopwords = ['fake']"],
-    ["commits", "commits = ['abc123']"],
-    ["paths", "paths = ['test/fixture.txt']"],
-    ["regexTarget", "regexTarget = 'line'"],
-    ["[[allowlists]]", "[[allowlists]]\nregexes = ['x']"],
-    ["[[rules.allowlists]]", "[[rules]]\nid = 'x'\n[[rules.allowlists]]\nstopwords = ['x']"],
-    ["[extend] disabledRules", "[extend]\nuseDefault = true\ndisabledRules = ['github-pat']"],
+    ["root dotted allowlist.paths", `allowlist.paths = ["test/"]\n${base}`],
+    ["root dotted allowlist.paths after extend", `${base}\nallowlist.paths = ["test/"]`],
+    ["extend.disabledRules", `${base}\nextend.disabledRules = ["github-pat"]`],
+    ["one-line extend inline table", `extend = { useDefault = true, disabledRules = ["github-pat"] }`],
+    ["[[rules]] overriding github-pat", `${base}\n[[rules]]\nid = 'github-pat'\nregex = '''weak'''`],
+    ["[allowlist]", `${base}\n[allowlist]\nregexes = ['.*']`],
+    ["regexes", `${base}\nregexes = ['.*']`],
+    ["stopwords", `${base}\nstopwords = ['fake']`],
+    ["commits", `${base}\ncommits = ['abc123']`],
+    ["paths", `${base}\npaths = ['test/fixture.txt']`],
+    ["regexTarget", `${base}\nregexTarget = 'line'`],
+    ["[[allowlists]]", `${base}\n[[allowlists]]\nregexes = ['x']`],
+    ["[[rules.allowlists]]", `${base}\n[[rules]]\nid = 'x'\n[[rules.allowlists]]\nstopwords = ['x']`],
+    ["[extend] disabledRules", `${base}\ndisabledRules = ['github-pat']`],
+    ["missing useDefault", "[extend]"],
+    ["empty config", ""],
+    ["reordered lines", "useDefault = true\n[extend]"],
   ])("rejects %s", (_name, toml) => {
-    expect(findAllowlistViolations(toml).length).toBeGreaterThan(0);
+    expect(findConfigViolations(toml).length).toBeGreaterThan(0);
   });
 });
 
