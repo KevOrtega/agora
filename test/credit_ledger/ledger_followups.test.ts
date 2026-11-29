@@ -82,7 +82,7 @@ describe("credit ledger row lock as the application role (F0-3b, QA m1)", () => 
   }
 
   /** Records every statement run inside a transaction together with its transaction number. */
-  function recordingClient(log: Recorded[], onBalanceRead: (tx: SqlClient) => Promise<void>): SqlClient {
+  function recordingClient(log: Recorded[]): SqlClient {
     const inner = createClient(db);
     let txCount = 0;
     return {
@@ -95,7 +95,6 @@ describe("credit ledger row lock as the application role (F0-3b, QA m1)", () => 
             ...tx,
             async query(sql, params) {
               log.push({ tx: n, sql });
-              if (/FROM ledger_entries WHERE account_id/.test(sql)) await onBalanceRead(tx);
               return tx.query(sql, params);
             },
           });
@@ -105,23 +104,15 @@ describe("credit ledger row lock as the application role (F0-3b, QA m1)", () => 
 
   // Residual: PGlite is a single-connection engine, so two sessions cannot block each other and a
   // true race (two connections contending for one row lock) cannot be reproduced without a
-  // multi-connection PostgreSQL, which CI deliberately does not provide. This test instead proves,
-  // as agora_app, that the lock is taken before the balance read inside the same transaction and
-  // is really held on the row; PostgreSQL's FOR UPDATE semantics then serialize competing debits.
+  // multi-connection PostgreSQL, which CI deliberately does not provide. Row locks are also not
+  // observable through a stable interface: pg_locks does not list them and the alternatives (xmax,
+  // pageinspect) read storage internals, so the lock itself is no longer probed. This test proves,
+  // as agora_app, that a FOR UPDATE on the account row is issued before the balance read and the
+  // insert, all in one transaction; PostgreSQL's FOR UPDATE semantics then serialize competing debits.
   it("AG-LED-07b debit_takes_the_account_row_lock_before_reading_the_balance_as_agora_app", async () => {
     const orderId = await insertOrder();
     const log: Recorded[] = [];
-    let lockedAtBalanceRead: string | undefined;
-    const appLedger = createCreditLedger(
-      recordingClient(log, async (tx) => {
-        // A row lock taken by SELECT ... FOR UPDATE shows up as a non-zero xmax on the row.
-        const res = await tx.query<{ locked: string }>(
-          "SELECT COUNT(*)::text AS locked FROM ledger_accounts WHERE customer_id = $1 AND xmax::text <> '0'",
-          [customerId],
-        );
-        lockedAtBalanceRead = res.rows[0]!.locked;
-      }),
-    );
+    const appLedger = createCreditLedger(recordingClient(log));
     await db.exec("SET ROLE agora_app");
     try {
       await appLedger.creditTopup({ idempotencyKey: "k-topup", customerId, amountMinor: TOPUP });
@@ -146,7 +137,6 @@ describe("credit ledger row lock as the application role (F0-3b, QA m1)", () => 
     expect(lockAt).toBeLessThan(balanceAt);
     expect(balanceAt).toBeLessThan(insertAt);
     expect(new Set([log[lockAt]!.tx, log[balanceAt]!.tx, log[insertAt]!.tx]).size).toBe(1);
-    expect(lockedAtBalanceRead).toBe("1");
     expect(await ledger.getCustomerBalance(customerId)).toBe(TOPUP - TOTAL);
   });
 
