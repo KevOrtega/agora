@@ -243,7 +243,7 @@ describe("enums and checks (F0-2 criterion 3)", () => {
     await db.query("ROLLBACK");
   });
 
-  it.each(["topup", "order_debit", "refund", "commission", "payout", "adjustment"])(
+  it.each(["topup", "order_debit", "refund", "commission", "payout", "adjustment", "payable_transfer"])(
     "ledger transaction kind %s is accepted",
     async (k) => {
       await db.query("BEGIN");
