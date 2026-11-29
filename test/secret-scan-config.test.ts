@@ -42,23 +42,69 @@ export function findConfigViolations(toml: string): string[] {
   return violations;
 }
 
+/** Removes a trailing YAML comment (a `#` at line start or after whitespace, outside quotes). */
+function stripYamlComment(line: string): string {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
+    if (quote !== "") {
+      if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") {
+      quote = c;
+    } else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]!))) {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+
+const indentOf = (line: string): number => line.length - line.trimStart().length;
+const unquote = (value: string): string => value.trim().replace(/^(["'])(.*)\1$/, "$2");
+
+// A major-version tag (v4, v4.1, v4.1.7) or a full commit SHA pin.
+const ALLOWED_CHECKOUT_REF = /^(?:v4(?:\.\d+){0,2}|[0-9a-f]{40})$/;
+
 /**
- * Checks every `actions/checkout` step of a workflow: it must use `@v4` and set
- * `persist-credentials: false` inside its own step (the next step starts at the next `- ` item).
+ * Checks every `actions/checkout` step of a workflow: it must be pinned to v4 (a tag or a commit SHA) and set
+ * `persist-credentials: false` inside its own step. Comments, quoted values and key order inside the step are
+ * tolerated. A step starts at its `- ` item and ends at the next non-blank line whose indentation is not deeper
+ * than that dash, so the boundary does not depend on what the next line looks like.
  */
 export function findCheckoutViolations(yaml: string): string[] {
-  const lines = yaml.split(/\r?\n/);
+  const code = yaml.split(/\r?\n/).map((l) => stripYamlComment(l).trimEnd());
   const violations: string[] = [];
   let found = 0;
-  lines.forEach((line, i) => {
-    const m = /^\s*(?:-\s+)?uses:\s*(actions\/checkout)(@\S*)?\s*$/.exec(line);
+  code.forEach((line, i) => {
+    const m = /^(\s*)(-\s+)?["']?uses["']?:\s*(\S.*)$/.exec(line);
     if (!m) return;
+    const [name = "", ref = ""] = unquote(m[3]!).split("@");
+    if (name !== "actions/checkout") return;
     found++;
-    if (m[2] !== "@v4") violations.push(`checkout step ${found}: expected actions/checkout@v4, got "${m[1]}${m[2] ?? ""}"`);
-    const rest = lines.slice(i + 1);
-    const end = rest.findIndex((l) => /^\s*-\s/.test(l));
-    const step = (end === -1 ? rest : rest.slice(0, end)).join("\n");
-    if (!/^\s*persist-credentials:\s*false\s*$/m.test(step)) {
+    if (!ALLOWED_CHECKOUT_REF.test(ref)) {
+      violations.push(`checkout step ${found}: expected actions/checkout pinned to v4 or a commit SHA, got "${unquote(m[3]!)}"`);
+    }
+    // Find the `- ` item that opens this step (the nearest less-indented line above, unless `uses` opens it).
+    let start = i;
+    let dashIndent = m[2] !== undefined ? m[1]!.length : indentOf(line) - 1;
+    if (m[2] === undefined) {
+      for (let j = i - 1; j >= 0; j--) {
+        if (code[j]!.trim() === "" || indentOf(code[j]!) >= indentOf(line)) continue;
+        if (/^\s*-\s/.test(code[j]!)) {
+          start = j;
+          dashIndent = indentOf(code[j]!);
+        }
+        break;
+      }
+    }
+    let end = code.length;
+    for (let j = i + 1; j < code.length; j++) {
+      if (code[j]!.trim() !== "" && indentOf(code[j]!) <= dashIndent) {
+        end = j;
+        break;
+      }
+    }
+    const step = code.slice(start, end).join("\n");
+    if (!/^\s*(?:-\s+)?["']?persist-credentials["']?:\s*["']?false["']?\s*$/m.test(step)) {
       violations.push(`checkout step ${found}: missing "persist-credentials: false"`);
     }
   });
@@ -156,8 +202,26 @@ describe("ci workflow checkout", () => {
     expect(findCheckoutViolations(workflow)).toEqual([]);
   });
 
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  it.each([
+    ["trailing comments", `steps:\n  - uses: actions/checkout@v4 # pinned\n    with: # opts\n      persist-credentials: false # keep\n`],
+    ["comment lines inside the step", "steps:\n  - uses: actions/checkout@v4\n    # note\n    with:\n      # note\n      persist-credentials: false\n  - run: npm ci"],
+    ["quoted uses and value", `steps:\n  - uses: "actions/checkout@v4"\n    with:\n      persist-credentials: 'false'`],
+    ["quoted key", `steps:\n  - uses: actions/checkout@v4\n    with:\n      "persist-credentials": false`],
+    ["SHA pin with version comment", `steps:\n  - uses: actions/checkout@${sha} # v4.1.7\n    with:\n      persist-credentials: false`],
+    ["patch version tag", "steps:\n  - uses: actions/checkout@v4.2.0\n    with:\n      persist-credentials: false"],
+    ["with before uses (name opens the step)", "steps:\n  - name: Checkout\n    with:\n      persist-credentials: false\n    uses: actions/checkout@v4\n  - run: npm ci"],
+    ["next step is a comment-indented item", "steps:\n  - uses: actions/checkout@v4\n    with:\n      persist-credentials: false\n  # next\n  - run: npm ci"],
+  ])("accepts %s", (_name, yaml) => {
+    expect(findCheckoutViolations(yaml)).toEqual([]);
+  });
+
   it.each([
     ["missing persist-credentials", "steps:\n  - uses: actions/checkout@v4\n  - run: npm ci"],
+    ["persist-credentials only in a comment", "steps:\n  - uses: actions/checkout@v4\n    # persist-credentials: false\n  - run: npm ci"],
+    ["persist-credentials only in the previous step", "steps:\n  - name: x\n    with:\n      persist-credentials: false\n  - uses: actions/checkout@v4\n  - run: npm ci"],
+    ["SHA that is too short", "steps:\n  - uses: actions/checkout@0123abc\n    with:\n      persist-credentials: false"],
+    ["version v40", "steps:\n  - uses: actions/checkout@v40\n    with:\n      persist-credentials: false"],
     [
       "persist-credentials: true",
       "steps:\n  - uses: actions/checkout@v4\n    with:\n      persist-credentials: true\n  - run: npm ci",
