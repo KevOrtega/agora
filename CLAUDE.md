@@ -42,13 +42,14 @@ One modular monolith backend with a relational database and a job queue. One fol
 - `whatsapp_gateway` — official WhatsApp API webhook (messages, statuses, signature checks)
 - `order_orchestrator` — drives an order end to end
 - `business_inquiry_service` — asynchronous conversations with businesses
-- `credit_ledger` — customer credit balance; transactional
+- `credit_ledger` — customer credit balance; transactional. `createCreditLedger(SqlClient)`: double-entry, idempotent (key + payload compared against stored entries), balances derived from entries, per-customer row lock
 - `order_state_machine` — order lifecycle states and transitions
 - `business_directory` — businesses catalog
 - `reputation` — ratings and blocklist
 - `business_discovery` — finding and proposing businesses
 - `admin_panel` — admin operations
 - `database` — relational DB access
+  - Versioned SQL migrations live in `src/modules/database/migrations/` as `NNNN_name.up.sql` / `NNNN_name.down.sql`; the runner (`migrator.ts`) depends only on the `SqlClient` interface. Tests (`test/database/`) apply them on in-process PGlite (no network, no server).
 - `job_queue` — background jobs
 - `business_payouts` — payouts to businesses
 - `payments_topup` — customer credit top-ups
