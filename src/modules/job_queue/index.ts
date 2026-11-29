@@ -1,2 +1,11 @@
-// Placeholder for the `job_queue` module (see CLAUDE.md, architecture notes).
-export {};
+export { createJobQueue } from "./job_queue.js";
+export type {
+  ClaimOptions,
+  FailOptions,
+  Job,
+  JobQueue,
+  JobQueueOptions,
+  JobStatus,
+  ScheduleInput,
+  ScheduleResult,
+} from "./job_queue.js";

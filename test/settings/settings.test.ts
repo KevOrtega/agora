@@ -60,14 +60,13 @@ describe("defaults", () => {
 
 describe("provisional marking", () => {
   // covers AC2
-  it("marks exactly the four provisional defaults and the decided ones with decisions", () => {
+  it("marks exactly the three provisional defaults and the decided ones with decisions", () => {
     const provisional = SETTING_KEYS.filter((k) => SETTING_DEFINITIONS[k].status === "provisional_pending_owner");
     expect(provisional.sort()).toEqual(
       [
         "cancellation_followup_max_attempts",
         "cancellation_followup_retry_minutes",
         "delivery_reminder_max_count",
-        "rating_reminder_after_minutes",
       ].sort(),
     );
     const decided = SETTING_DEFINITIONS;
@@ -81,8 +80,8 @@ describe("provisional marking", () => {
     expect(SETTING_DEFINITIONS.topup_wait_minutes).toMatchObject({ status: "decided", decision: "D65", default: 120 });
     expect(SETTING_DEFINITIONS.quiet_hours).toMatchObject({ status: "decided", decision: "D63", default: false });
     expect(SETTING_DEFINITIONS.rating_reminder_after_minutes).toMatchObject({
-      status: "provisional_pending_owner",
-      decision: "D68",
+      status: "decided",
+      decision: "D72",
       default: 1440,
     });
     expect(SETTING_DEFINITIONS.dispute_24h_reminder_max_count).toMatchObject({
