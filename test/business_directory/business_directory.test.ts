@@ -245,7 +245,7 @@ describe("migration 0011 (criterion 4)", () => {
     const fresh = new PGlite();
     try {
       const client = createClient(fresh);
-      const migrations = await loadMigrations();
+      const migrations = (await loadMigrations()).filter((m) => m.version <= "0011"); // later ones have their own tests
       await migrateUp(client, migrations);
       expect(await migrateDown(client, migrations, 1)).toEqual(["0011"]);
       const cols = await fresh.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'businesses' AND column_name IN ('zone', 'deactivated_at')");
