@@ -15,6 +15,7 @@ import { createClient } from "./pglite_client.js";
 const APP_TABLES = [
   "businesses", "customers", "ledger_accounts", "ledger_entries", "ledger_transactions",
   "orders", "products", "schema_migrations",
+  "whatsapp_inbound_messages", "whatsapp_outbound_messages",
 ];
 
 async function objects(db: PGlite) {
