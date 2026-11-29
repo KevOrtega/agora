@@ -13,7 +13,7 @@ import type { Migration } from "../../src/modules/database/index.js";
 import { createClient } from "./pglite_client.js";
 
 const APP_TABLES = [
-  "business_commission_overrides", "business_status_history", "businesses", "customers", "ledger_accounts", "ledger_entries", "ledger_transactions",
+  "business_commission_overrides", "business_status_history", "businesses", "customers", "jobs", "ledger_accounts", "ledger_entries", "ledger_transactions",
   "order_status_history", "orders", "products", "schema_migrations", "topups",
   "whatsapp_inbound_messages", "whatsapp_outbound_messages",
 ];

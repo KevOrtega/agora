@@ -46,8 +46,8 @@ export const SETTING_DEFINITIONS = {
   delivery_reminder_max_count: { rule: "positive_integer", status: "provisional_pending_owner", default: 6 },
   cancellation_followup_retry_minutes: { rule: "positive_integer", status: "provisional_pending_owner", default: 30 },
   cancellation_followup_max_attempts: { rule: "positive_integer", status: "provisional_pending_owner", default: 8 },
-  // PROVISIONAL (D68): the owner has not set a value; 1440 is the project lead's provisional default.
-  rating_reminder_after_minutes: { rule: "positive_integer", status: "provisional_pending_owner", default: 1440, decision: "D68", origin: "owner" },
+  // Decided (D72): a single rating reminder, 24 h after delivery.
+  rating_reminder_after_minutes: { rule: "positive_integer", status: "decided", default: 1440, decision: "D72", origin: "owner" },
   // Ranking weights (D55): admin-loaded, NO default.
   weight_price: { rule: "non_negative_number", status: "admin_loaded" },
   weight_reputation: { rule: "non_negative_number", status: "admin_loaded" },
