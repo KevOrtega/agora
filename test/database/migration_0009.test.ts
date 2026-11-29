@@ -25,7 +25,7 @@ async function triggerDefinition(): Promise<string> {
 
 describe("migration 0009", () => {
   it("locks the order row with FOR SHARE and uses IS DISTINCT FROM for customers", async () => {
-    await migrateUp(createClient(db), await loadMigrations());
+    await migrateUp(createClient(db), (await loadMigrations()).filter((m) => m.version <= "0009"));
     const def = await triggerDefinition();
     expect(def).toMatch(/FROM orders WHERE id = NEW\.order_id FOR SHARE/);
     expect(def).toMatch(/order_customer IS DISTINCT FROM account_customer/);
@@ -36,7 +36,7 @@ describe("migration 0009", () => {
     const client = createClient(db);
     const migrations = (await loadMigrations()).filter((m) => m.version <= "0009");
     await migrateUp(client, migrations);
-    expect(await migrateDown(client, migrations, 2)).toEqual(["0010", "0009"]);
+    expect(await migrateDown(client, migrations, 1)).toEqual(["0009"]);
     const def = await triggerDefinition();
     expect(def).not.toMatch(/FOR SHARE/);
     expect(def).toMatch(/order_customer <> account_customer/);
