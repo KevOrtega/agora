@@ -23,7 +23,8 @@
 //   `git config -e/--edit`, and a dynamic word anywhere after `config`.
 // - Writes to git config files (`.gitconfig`, `~/.config/git/**`, `$XDG_CONFIG_HOME/git/**`, `/etc/gitconfig`):
 //   same write forms as for .claude (redirections, tee, cp/mv/install/rsync, ln, sed -i, dd, curl -o, ...), and `cd`
-//   into them. Reading them (cat, grep) and `git config --get user.name` stay allowed.
+//   into them, and `find ... -name gitconfig|.gitconfig` with -delete/-exec. rm, unlink, truncate and `: >` on them
+//   (and on .claude) are covered by the same write forms. Reading them (cat, grep) and `git config --get user.name` stay allowed.
 // - A git/gh subcommand or positional, or a command word, that is dynamic (fail closed).
 // - Hosting/cloud/IaC/deploy CLIs by the basename of the command word (not by substring of the text):
 //   railway vercel fly flyctl netlify heroku kubectl helm aws az gcloud gsutil doctl wrangler terraform pulumi oc
@@ -43,7 +44,9 @@
 // in .git/config (Claude Code protects .git), a GIT_CONFIG*/gitconfig name assembled at run time and set without any
 // of the builtins above (e.g. `set -a` plus an assignment through a nameref created by a script), a custom HOME
 // pointing at a gitconfig written by an interpreter, git config files written by tools the hook does not know
-// (e.g. `python -c`, `git config` through a copied binary), and aliases the operator writes by hand.
+// (e.g. `python -c`, `git config` through a copied binary), .claude or git config files deleted or rewritten by
+// interpreters (`python3 -c 'os.remove(...)'`, `node -e 'fs.unlinkSync(...)'`), `curl` with credentials, and aliases
+// the operator writes by hand. All of these are listed as `residual` lines in test/fixtures/qa-cases/r1_qa_new_probes.txt.
 
 const GIT_OPTS_WITH_VALUE = new Set([
   "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source",
@@ -198,6 +201,10 @@ function segmentArgs(tokens, i) {
 function checkWrites(name, args) {
   checkWritesTo(name, args, (a) => a.includes(".claude"), "writing to .claude is not allowed (the operator edits it).");
   checkWritesTo(name, args, isGitConfigPath, "writing to git config files is not allowed (aliases/includes can hide `git push`).");
+  // `find <dir> -name gitconfig -delete`: the file name alone (no directory part) is the only trace of the target.
+  if (name === "find" && args.some((a) => /^-(delete|exec|execdir|ok|okdir)$/.test(a)) && args.some((a) => /^\.?gitconfig$/.test(a))) {
+    deny("deleting or rewriting git config files is not allowed (aliases/includes can hide `git push`).");
+  }
 }
 
 // Denies the write forms (see header) whose destination satisfies `touches`.

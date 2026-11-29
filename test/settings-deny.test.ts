@@ -1,6 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { readCases, readLayeredCases, readProbeCases, SETTINGS_PATH } from "./helpers.js";
+import {
+  F0_1D_RULES,
+  type ProbeCase,
+  readCases,
+  readLayeredCases,
+  readProbeCases,
+  REQUIRED_RESIDUALS,
+  SETTINGS_PATH,
+} from "./helpers.js";
 
 const settings = JSON.parse(readFileSync(SETTINGS_PATH, "utf8"));
 const base = JSON.parse(readFileSync(new URL("./fixtures/qa-settings-base.json", import.meta.url), "utf8"));
@@ -144,6 +152,14 @@ const EXCEPTION_PREFIXES = [
 ];
 const isException = (c: string) => EXCEPTION_PREFIXES.some((p) => c.startsWith(p) && deniedBy(c) === null);
 
+function denyProbes(probes: ProbeCase[]): void {
+  for (const p of probes.filter((x) => !x.residual)) {
+    it(`probe: deny=${p.deny} | ${p.command}`, () => {
+      expect(deniedBy(p.command) !== null).toBe(p.deny !== "pass");
+    });
+  }
+}
+
 describe("settings.json deny rules", () => {
   const allowedCases = [...readCases("allowed_cases.txt"), "gh pr edit 1 --body-file /tmp/f0-1-pr-body.md"];
 
@@ -172,7 +188,8 @@ describe("settings.json deny rules", () => {
   it("deny list keeps the QA base in order (only the documented replacements), then Write(./.claude/**), then the new rules", () => {
     const baseRules: string[] = base.permissions.deny;
     const expectedBase = baseRules.flatMap((r) => REPLACEMENTS[r] ?? [r]);
-    expect(deny).toEqual([...expectedBase, "Write(./.claude/**)", ...NEW_RULES]);
+    // F0-1d rules, once committed, are only ever appended after NEW_RULES.
+    expect(deny).toEqual([...expectedBase, "Write(./.claude/**)", ...NEW_RULES, ...F0_1D_RULES]);
     // Every other QA-base rule is still present verbatim.
     for (const r of baseRules.filter((x) => !(x in REPLACEMENTS))) expect(deny).toContain(r);
     // Rules that must not come back as substring rules.
@@ -205,12 +222,13 @@ describe("settings.json deny rules", () => {
       expect(deniedBy(c)).toBeNull();
     });
 
-    const probes = readProbeCases("r1_qa_new_probes.txt").filter((p) => !p.residual);
-    it.each(probes.map((p) => [p.deny, p.command] as const))("QA probe: deny=%s | %s", (expected, cmd) => {
-      expect(deniedBy(cmd) !== null).toBe(expected === "DENY");
+    denyProbes(readProbeCases("r1_qa_new_probes.txt"));
+    const residuals = readProbeCases("r1_qa_new_probes.txt").filter((p) => p.residual).map((p) => p.command);
+    it.each(Object.entries(REQUIRED_RESIDUALS))("lists the documented residual (by content): %s", (_name, rx) => {
+      expect(residuals.some((c) => rx.test(c))).toBe(true);
     });
-    it("lists the documented residuals", () => {
-      expect(readProbeCases("r1_qa_new_probes.txt").filter((p) => p.residual).length).toBeGreaterThanOrEqual(10);
+    it.each(residuals)("residual stays allowed by the deny list: %s", (cmd) => {
+      expect(deniedBy(cmd)).toBeNull();
     });
 
     // m2: every cloud/IaC CLI, bare and by path.
@@ -233,15 +251,30 @@ describe("settings.json deny rules", () => {
     it("has a meaningful number of probes", () => {
       expect(probes.length).toBeGreaterThan(100);
     });
-    it.each(probes.map((p) => [p.deny, p.command] as const))("probe: deny=%s | %s", (expected, cmd) => {
-      expect(deniedBy(cmd) !== null).toBe(expected === "DENY");
-    });
+    denyProbes(probes);
     it.each(readCases("r2_gitconfig_allowed.txt"))("deny list allows: %s", (cmd) => {
       expect(deniedBy(cmd)).toBeNull();
     });
     it("the exact QA M1 command is denied", () => {
       const qa = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main";
       expect(deniedBy(qa)).not.toBeNull();
+    });
+  });
+
+  describe("F0-1d: rm, unlink, find -delete, truncate, `: >` on .claude and git config files", () => {
+    const probes = readProbeCases("r3_delete_probes.txt");
+    denyProbes(probes);
+    it("every static F0-1d rule is covered by at least one probe or fixture line", () => {
+      // The staged rules must not be dead text: each one denies some line of the fixtures.
+      const lines = readdirSync(new URL("./fixtures/qa-cases/", import.meta.url))
+        .filter((f) => f.endsWith(".txt"))
+        .flatMap((f) => readCases(f).map((l) => l.replace(/^(?:(?:both|hook|deny|residual) \| |hook=\S+ deny=\S+ \| )/, "")));
+      const staged = compileRules(F0_1D_RULES);
+      const unused = staged.filter(({ rx }) => !lines.some((l) => subcommands(l).some((s) => rx.test(s)))).map((r) => r.rule);
+      expect(unused).toEqual([]);
+    });
+    it("the committed deny list ends with the F0-1d rules", () => {
+      expect(deny.slice(-F0_1D_RULES.length)).toEqual(F0_1D_RULES);
     });
   });
 

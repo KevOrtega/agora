@@ -1,6 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { HOOK_PATH as HOOK, readCases, readLayeredCases, readProbeCases } from "./helpers.js";
+import {
+  HOOK_PATH as HOOK,
+  type ProbeCase,
+  readCases,
+  readLayeredCases,
+  readProbeCases,
+  REQUIRED_RESIDUALS,
+} from "./helpers.js";
 
 function runHook(input: unknown, env: Record<string, string> = {}): { code: number | null; stderr: string } {
   const r = spawnSync("node", [HOOK], {
@@ -11,6 +18,17 @@ function runHook(input: unknown, env: Record<string, string> = {}): { code: numb
   return { code: r.status, stderr: r.stderr };
 }
 const bash = (command: string) => runHook({ tool_name: "Bash", tool_input: { command } });
+
+function hookProbes(probes: ProbeCase[]): void {
+  for (const p of probes) {
+    it(`probe: hook=${p.hook} | ${p.command}`, () => {
+      const r = bash(p.command);
+      const blocked = p.hook !== "pass";
+      expect(r.code).toBe(blocked ? 2 : 0);
+      if (blocked) expect(r.stderr).toMatch(/Blocked by guard-bash hook/);
+    });
+  }
+}
 
 const shouldBlock = (c: string) => /\bgit\b.*\bpush\b|gh pr merge|gh api\b/.test(c);
 
@@ -93,6 +111,14 @@ describe("guard-bash hook: QA round 1 (M1, m1, m2, m3, m5)", () => {
     expect(bash(cmd).code).toBe(expected === "BLOCK" ? 2 : 0);
   });
 
+  const residuals = readProbeCases("r1_qa_new_probes.txt").filter((p) => p.residual).map((p) => p.command);
+  it.each(Object.entries(REQUIRED_RESIDUALS))("lists the documented residual (by content): %s", (_name, rx) => {
+    expect(residuals.some((c) => rx.test(c))).toBe(true);
+  });
+  it.each(residuals)("residual stays allowed by the hook: %s", (cmd) => {
+    expect(bash(cmd).code).toBe(0);
+  });
+
   const CLIS: Record<string, string> = {
     aws: "s3 ls", az: "account show", helm: "install rel ./chart", gcloud: "run services list", gsutil: "ls gs://x",
     doctl: "apps list", wrangler: "whoami", kubectl: "get pods", terraform: "apply", pulumi: "up", oc: "get pods",
@@ -124,11 +150,7 @@ describe("guard-bash hook: F0-1c (GIT_CONFIG*, git config alias/include, git con
     expect(probes.length).toBeGreaterThan(100);
   });
 
-  it.each(probes.map((p) => [p.hook, p.command] as const))("probe: hook=%s | %s", (expected, cmd) => {
-    const r = bash(cmd);
-    expect(r.code).toBe(expected === "BLOCK" ? 2 : 0);
-    if (expected === "BLOCK") expect(r.stderr).toMatch(/Blocked by guard-bash hook/);
-  });
+  hookProbes(probes);
 
   it.each(readCases("r2_gitconfig_allowed.txt"))("allows: %s", (cmd) => {
     expect(bash(cmd).code).toBe(0);
@@ -138,6 +160,20 @@ describe("guard-bash hook: F0-1c (GIT_CONFIG*, git config alias/include, git con
     const qa = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main";
     expect(bash(qa).code).toBe(2);
   });
+});
+
+describe("guard-bash hook: F0-1d (rm, unlink, find -delete, truncate, `: >` on .claude and git config files)", () => {
+  const probes = readProbeCases("r3_delete_probes.txt");
+
+  it("covers every tool on every target", () => {
+    const text = probes.map((p) => p.command).join("\n");
+    for (const tool of ["rm ", "rm -f", "unlink ", "find ", "-delete", "truncate ", ": >"]) expect(text).toContain(tool);
+    for (const target of [".claude/", "~/.claude/", "~/.gitconfig", "~/.config/git", "$XDG_CONFIG_HOME/git", "/etc/gitconfig"]) {
+      expect(text).toContain(target);
+    }
+  });
+
+  hookProbes(probes);
 });
 
 describe("guard-bash hook: other inputs", () => {
