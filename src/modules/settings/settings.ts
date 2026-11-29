@@ -13,31 +13,41 @@ export type SettingStatus =
   | "provisional_pending_owner" // provisional default, pending owner
   | "admin_loaded"; // no default; the admin must load it
 
+export type DecisionOrigin = "owner" | "technical";
+
 export interface SettingDefinition {
   readonly rule: SettingRule;
   readonly status: SettingStatus;
   /** Absent for admin-loaded parameters: they never get an invented default. */
   readonly default?: number | boolean;
-  /** Decision reference for owner-decided defaults. */
+  /** Decision reference: a Kevin decision id (Dxx) or a technical decision id (Qxx). */
   readonly decision?: string;
+  /**
+   * Who made the decision referenced by `decision`:
+   * - "owner": a decision by Kevin (Dxx).
+   * - "technical": a technical decision by the project lead on a QA question (Qxx).
+   */
+  readonly origin?: DecisionOrigin;
 }
 
 export const SETTING_DEFINITIONS = {
   // Decided by the owner (configurable).
-  inquiry_window_minutes: { rule: "positive_integer", status: "decided", default: 15, decision: "D29" },
-  price_change_timeout_minutes: { rule: "positive_integer", status: "decided", default: 120, decision: "D33" },
-  delivery_reminder_interval_minutes: { rule: "positive_integer", status: "decided", default: 20, decision: "D34" },
-  topup_wait_minutes: { rule: "positive_integer", status: "decided", default: 120, decision: "D65" },
+  inquiry_window_minutes: { rule: "positive_integer", status: "decided", default: 15, decision: "D29", origin: "owner" },
+  price_change_timeout_minutes: { rule: "positive_integer", status: "decided", default: 120, decision: "D33", origin: "owner" },
+  delivery_reminder_interval_minutes: { rule: "positive_integer", status: "decided", default: 20, decision: "D34", origin: "owner" },
+  topup_wait_minutes: { rule: "positive_integer", status: "decided", default: 120, decision: "D65", origin: "owner" },
   // Quiet hours: OFF by default (D63, no quiet hours in V1). Enabling it is out of V1
   // and has no behaviour attached yet; this flag only stores the configuration.
-  quiet_hours: { rule: "boolean", status: "decided", default: false, decision: "D63" },
-  dispute_24h_reminder_max_count: { rule: "positive_integer", status: "decided", default: 1, decision: "D62/Q17" },
+  quiet_hours: { rule: "boolean", status: "decided", default: false, decision: "D63", origin: "owner" },
+  // The 24 h dispute reminder itself is Kevin's decision D62; the count (1) is the project
+  // lead's technical decision Q17, so the origin is "technical".
+  dispute_24h_reminder_max_count: { rule: "positive_integer", status: "decided", default: 1, decision: "Q17", origin: "technical" },
   // Provisional, pending owner (RF-25). They do not block.
   delivery_reminder_max_count: { rule: "positive_integer", status: "provisional_pending_owner", default: 6 },
   cancellation_followup_retry_minutes: { rule: "positive_integer", status: "provisional_pending_owner", default: 30 },
   cancellation_followup_max_attempts: { rule: "positive_integer", status: "provisional_pending_owner", default: 8 },
   // PROVISIONAL (D68): the owner has not set a value; 1440 is the project lead's provisional default.
-  rating_reminder_after_minutes: { rule: "positive_integer", status: "provisional_pending_owner", default: 1440, decision: "D68" },
+  rating_reminder_after_minutes: { rule: "positive_integer", status: "provisional_pending_owner", default: 1440, decision: "D68", origin: "owner" },
   // Ranking weights (D55): admin-loaded, NO default.
   weight_price: { rule: "non_negative_number", status: "admin_loaded" },
   weight_reputation: { rule: "non_negative_number", status: "admin_loaded" },
@@ -118,6 +128,18 @@ function typeOf(value: unknown): string {
   return typeof value;
 }
 
+const INTEGER_RULES: ReadonlySet<SettingRule> = new Set(["positive_integer", "non_negative_integer"]);
+const UNSAFE_INTEGER_TEXT = "must be a safe integer (magnitude at most 2^53 - 1)";
+
+/** A finite integer-valued number outside the safe range gets its own message. */
+function ruleTextFor(rule: SettingRule, value: unknown): string {
+  if (INTEGER_RULES.has(rule) && typeof value === "number" && Number.isInteger(value) && !Number.isSafeInteger(value)) {
+    return UNSAFE_INTEGER_TEXT;
+  }
+  return RULE_TEXT[rule];
+}
+
+// AG-RANK-09: at least one ranking weight must be positive.
 const RANKING_WEIGHTS_RULE = "at least one ranking weight must be > 0";
 
 function isValid(rule: SettingRule, value: unknown): boolean {
@@ -154,7 +176,7 @@ export function loadSettings(input: Record<string, unknown> = {}): Settings {
     if (Object.hasOwn(input, key) && input[key] !== undefined) {
       const value = input[key];
       if (isValid(def.rule, value)) result[key] = value;
-      else issues.push({ key, receivedType: typeOf(value), rule: RULE_TEXT[def.rule] });
+      else issues.push({ key, receivedType: typeOf(value), rule: ruleTextFor(def.rule, value) });
     } else if (def.default !== undefined) {
       result[key] = def.default;
     } else {

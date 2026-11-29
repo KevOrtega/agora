@@ -6,6 +6,7 @@ import {
   SETTING_DEFINITIONS,
   SETTING_KEYS,
   SettingsValidationError,
+  type SettingDefinition,
   loadSettings,
   requireCommissionSettings,
   requireRankingWeights,
@@ -86,9 +87,22 @@ describe("provisional marking", () => {
     });
     expect(SETTING_DEFINITIONS.dispute_24h_reminder_max_count).toMatchObject({
       status: "decided",
-      decision: "D62/Q17",
+      decision: "Q17",
+      origin: "technical",
       default: 1,
     });
+  });
+
+  it("every decision id matches its origin (Dxx = owner, Qxx = technical)", () => {
+    for (const key of SETTING_KEYS) {
+      const def: SettingDefinition = SETTING_DEFINITIONS[key];
+      if (def.decision === undefined) {
+        expect(def.origin, key).toBeUndefined();
+        continue;
+      }
+      expect(def.origin, key).toBe(def.decision.startsWith("D") ? "owner" : "technical");
+      expect(def.decision, key).toMatch(/^[DQ]\d+$/);
+    }
   });
 });
 
@@ -263,8 +277,8 @@ describe("ranking weights rule", () => {
     weight_response_time: 0,
   };
 
-  // covers AG-RANK-05
-  it("AG-RANK-05 rejects all-zero weights with an issue naming the weights and the rule", () => {
+  // covers AG-RANK-09
+  it("AG-RANK-09 rejects all-zero weights with an issue naming the weights and the rule", () => {
     try {
       loadSettings(zeros);
       expect.unreachable();
@@ -277,16 +291,44 @@ describe("ranking weights rule", () => {
     }
   });
 
-  it("AG-RANK-05 accepts a single positive weight and no sum-to-1 rule", () => {
+  it("AG-RANK-09 accepts a single positive weight and no sum-to-1 rule", () => {
     expect(loadSettings({ ...zeros, weight_availability: 0.1 }).weight_availability).toBe(0.1);
     expect(requireRankingWeights(loadSettings(ADMIN_TEST_VALUES)).weight_response_time).toBe(4);
   });
 
-  it("AG-RANK-05 does not apply when some weights are missing", () => {
+  it("AG-RANK-09 does not apply when some weights are missing", () => {
     const s = loadSettings({ weight_price: 0, weight_reputation: 0 });
     expect(s.missing).toEqual(expect.arrayContaining(["weight_availability", "weight_response_time"]));
     expect(() => requireRankingWeights(s)).toThrow(MissingSettingsError);
   });
+});
+
+describe("integer settings reject unsafe and fractional numbers (PR #11 m1, m2)", () => {
+  const integerKeys = SETTING_KEYS.filter((k) =>
+    ["positive_integer", "non_negative_integer"].includes(SETTING_DEFINITIONS[k].rule),
+  );
+
+  it("covers at least the known integer keys", () => {
+    expect(integerKeys.length).toBeGreaterThanOrEqual(10);
+  });
+
+  for (const key of integerKeys) {
+    it(`${key} rejects 2^53 with a safe-range message`, () => {
+      try {
+        loadSettings({ [key]: 2 ** 53 });
+        expect.unreachable();
+      } catch (e) {
+        expect(e).toBeInstanceOf(SettingsValidationError);
+        const message = (e as SettingsValidationError).message;
+        expect(message).toContain("safe integer");
+        expect(message).not.toContain("must be an integer");
+      }
+    });
+
+    it(`${key} rejects 1.5 with the plain integer message`, () => {
+      expect(() => loadSettings({ [key]: 1.5 })).toThrow(/must be an integer/);
+    });
+  }
 });
 
 describe("explicit undefined (PR #6 m1)", () => {
