@@ -13,8 +13,17 @@
 // - `git push`, `git send-pack`, `git receive-pack`, `git http-push` (any global options, quoting, spacing),
 //   also inside bash -c / sh -c / eval / env / exec / xargs. Quotes and backslashes are removed before matching.
 // - Any command word whose basename starts with `git-` (git-push, git-send-pack, ...), bare or by path.
-// - `gh pr merge`, `gh api`, `gh alias`; git aliases defined on the fly (`git -c alias...`, `git config alias`,
-//   GIT_CONFIG* variables).
+// - `gh pr merge`, `gh api`, `gh alias`; git aliases defined on the fly (`git -c alias...`, `git config alias`).
+// - Any text containing `GIT_CONFIG` (GIT_CONFIG_COUNT, GIT_CONFIG_KEY_n, GIT_CONFIG_GLOBAL, ...) in any position:
+//   export, declare/typeset, env, set, local, readonly, plain assignment, inside bash -c / sh -c / eval strings.
+//   Accepted false positive: merely reading or echoing such a name is blocked too. Variable NAMES built from an
+//   expansion (`export $a$b=1`, `env "$n=1"`, `printf -v $n`, `read $n`) and `declare -n` namerefs are blocked too.
+//   Accepted false positive: `export MSG="hello $USER"` (an argument that starts with an expansion).
+// - `git config` / `git -c` / `--config-env` with an `alias`, `include.*` or `includeIf.*` key (any scope or file),
+//   `git config -e/--edit`, and a dynamic word anywhere after `config`.
+// - Writes to git config files (`.gitconfig`, `~/.config/git/**`, `$XDG_CONFIG_HOME/git/**`, `/etc/gitconfig`):
+//   same write forms as for .claude (redirections, tee, cp/mv/install/rsync, ln, sed -i, dd, curl -o, ...), and `cd`
+//   into them. Reading them (cat, grep) and `git config --get user.name` stay allowed.
 // - A git/gh subcommand or positional, or a command word, that is dynamic (fail closed).
 // - Hosting/cloud/IaC/deploy CLIs by the basename of the command word (not by substring of the text):
 //   railway vercel fly flyctl netlify heroku kubectl helm aws az gcloud gsutil doctl wrangler terraform pulumi oc
@@ -28,7 +37,13 @@
 // - Writes to any path containing `.claude`: redirections, truncate, tee, cp/mv/install/rsync, rm, sed -i,
 //   perl -i, ln, chmod, chown, touch, dd of=, find -delete/-exec, git rm/mv/restore/checkout. Reads stay allowed.
 // Known accepted false positive: any text containing `git push` (echo, commit message) is blocked.
-// Residuals: interpreters (python, perl scripts), copied git binaries, pre-existing aliases in .git/config.
+// Residuals (NOT blocked): interpreters (python/perl/node scripts that spawn git or write files, e.g.
+// `perl -e 'system("git","push")'`), copied or symlinked git binaries, `echo <base64> | base64 -d | bash`, running a
+// script written elsewhere (`bash /tmp/x.sh`, `sh < /tmp/x.sh`), `parallel git ::: push`, aliases already present
+// in .git/config (Claude Code protects .git), a GIT_CONFIG*/gitconfig name assembled at run time and set without any
+// of the builtins above (e.g. `set -a` plus an assignment through a nameref created by a script), a custom HOME
+// pointing at a gitconfig written by an interpreter, git config files written by tools the hook does not know
+// (e.g. `python -c`, `git config` through a copied binary), and aliases the operator writes by hand.
 
 const GIT_OPTS_WITH_VALUE = new Set([
   "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix", "--attr-source",
@@ -81,6 +96,16 @@ const WRITE_ANY = new Set(["truncate", "tee", "rm", "chmod", "chown", "touch", "
 const WRITE_DEST = new Set(["cp", "install", "rsync"]);
 // Redirection (>, >>, >|, &>, >&) whose target contains `.claude`.
 const WRITE_REDIRECT = /(?:&>>?|>>?\|?|>&)\s*[^\s;&|()<>]*\.claude/;
+const REDIRECT_TARGET = /(?:&>>?|>>?\|?|>&)\s*([^\s;&|()<>]+)/g;
+// Git config files that can define aliases or includes: ~/.gitconfig, ~/.config/git/**, $XDG_CONFIG_HOME/git/**,
+// /etc/gitconfig (also a relative `git/config` after a `cd`).
+const isGitConfigPath = (a) =>
+  /(^|\/)\.gitconfig/.test(a) || /(^|\/)\.config\/git(\/|$)/.test(a) || /XDG_CONFIG_HOME.*\/git(\/|$)/.test(a) ||
+  /(^|\/)etc\/gitconfig/.test(a) || /(^|\/)git\/config$/.test(a);
+// Builtins whose arguments are variable NAMES (or NAME=value): a name built from an expansion could spell GIT_CONFIG_*.
+const VAR_BUILTINS = new Set(["export", "declare", "typeset", "readonly", "local", "read", "mapfile", "readarray"]);
+// A git config key that pulls in another config file.
+const RISKY_GIT_KEY = /(?:^|[^a-z0-9])include(?:if)?\./i;
 
 class Block extends Error {}
 const deny = (reason) => {
@@ -147,7 +172,7 @@ function positionals(tokens, i, optsWithValue, max, mode) {
       if (mode === "git" && (t.startsWith("-c") || t.startsWith("--config-env"))) {
         const separate = t === "-c" || t === "--config-env";
         const v = separate ? (tokens[j + 1]?.v ?? "") : "";
-        if (/alias/i.test(t + v)) deny("git aliases can hide `git push`; `-c alias...` is not allowed.");
+        if (/alias/i.test(t + v) || RISKY_GIT_KEY.test(t.replace(/^(?:-c|--config-env)=?/, " ") + " " + v)) deny("git aliases/includes can hide `git push`; `-c alias...`/`include...` is not allowed.");
         if (tk.dyn || (separate && tokens[j + 1]?.dyn)) deny("git config value built from expansion is not allowed.");
       }
       if (optsWithValue.has(t)) {
@@ -171,8 +196,12 @@ function segmentArgs(tokens, i) {
 }
 
 function checkWrites(name, args) {
-  const touches = (a) => a.includes(".claude");
-  const why = "writing to .claude is not allowed (the operator edits it).";
+  checkWritesTo(name, args, (a) => a.includes(".claude"), "writing to .claude is not allowed (the operator edits it).");
+  checkWritesTo(name, args, isGitConfigPath, "writing to git config files is not allowed (aliases/includes can hide `git push`).");
+}
+
+// Denies the write forms (see header) whose destination satisfies `touches`.
+function checkWritesTo(name, args, touches, why) {
   if (WRITE_ANY.has(name) && args.some(touches)) deny(why);
   if (WRITE_DEST.has(name)) {
     const positional = args.filter((a) => !a.startsWith("-"));
@@ -183,6 +212,30 @@ function checkWrites(name, args) {
   if ((name === "sed" || name === "perl") && args.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place")) && args.some(touches)) deny(why);
   if (name === "dd" && args.some((a) => a.startsWith("of=") && touches(a))) deny(why);
   if (name === "find" && args.some((a) => /^-(delete|exec|execdir|ok|okdir|fprint\w*|fls)$/.test(a)) && args.some(touches)) deny(why);
+}
+
+// export/declare/env/... NAME=value: a variable NAME built from an expansion (or a backtick in name position) could
+// spell GIT_CONFIG_* without the literal ever appearing, so it fails closed. For `env`, only the leading assignments
+// are checked (the wrapped command's own arguments are not variable names).
+function checkVarNames(tokens, i, name, isEnv) {
+  const why = "variable names built from expansion are not allowed (they could spell GIT_CONFIG_*).";
+  for (let j = i + 1; j < tokens.length && tokens[j].v !== ";"; j++) {
+    const tk = tokens[j];
+    if (tk.bt) {
+      if (tk.open && !(tokens[j - 1]?.v ?? "").endsWith("=")) deny(why);
+      continue;
+    }
+    const a = tk.v;
+    if (a.startsWith("-")) {
+      if (isEnv && WRAPPER_OPT_VALUES.env.has(a)) j++;
+      else if (!isEnv && (name === "declare" || name === "typeset" || name === "local") && /^-[a-zA-Z]*n/.test(a)) {
+        deny("namerefs (`declare -n`) are not allowed (they could alias GIT_CONFIG_*).");
+      }
+      continue;
+    }
+    if (isEnv && !a.includes("=")) break; // the wrapped command starts here
+    if (/[${}`]/.test(a.split("=")[0])) deny(why);
+  }
 }
 
 // Checks the command word at tokens[i]. Returns true when it is itself a wrapper (npm exec, pnpm dlx, ...).
@@ -202,9 +255,10 @@ function checkCommandWord(tokens, i, name) {
   if (RUNTIMES.has(name) && positionals(tokens, i, new Set(), 2, "loose").some((x) => /^deploy/.test(basename(x)))) {
     deny("deploy scripts are not allowed without the owner's approval.");
   }
-  if ((name === "cd" || name === "pushd") && segArgs.some((a) => a.includes(".claude"))) {
-    deny("changing into .claude is not allowed (relative writes there bypass the path checks).");
+  if ((name === "cd" || name === "pushd") && segArgs.some((a) => a.includes(".claude") || isGitConfigPath(a))) {
+    deny("changing into .claude or a git config directory is not allowed (relative writes there bypass the path checks).");
   }
+  if (VAR_BUILTINS.has(name) || (name === "printf" && segArgs.includes("-v"))) checkVarNames(tokens, i, name, false);
   if (name === "docker" || name === "podman") {
     if (positionals(tokens, i, new Set(), 1, "loose")[0] === "push") deny(`\`${name} push\` is not allowed.`);
   }
@@ -228,6 +282,12 @@ function inspect(command) {
   const stripped = command.replace(/["'\\]/g, "");
   if (/--settings\b/.test(stripped) && /claude/i.test(stripped)) deny("`--settings` with claude is not allowed.");
   if (WRITE_REDIRECT.test(stripped)) deny("redirecting output into .claude is not allowed (the operator edits it).");
+  // GIT_CONFIG* variables can define git aliases (GIT_CONFIG_COUNT/KEY_n/VALUE_n, GIT_CONFIG_GLOBAL, ...): denied in any
+  // position. Backslash-newline continuations are joined first so `GIT_CON\<newline>FIG` cannot hide the name.
+  if (/GIT_CONFIG/i.test(command.replace(/\\\n/g, "").replace(/["'\\]/g, ""))) deny("GIT_CONFIG* variables can define git aliases; not allowed.");
+  for (const m of stripped.matchAll(REDIRECT_TARGET)) {
+    if (isGitConfigPath(m[1])) deny("redirecting output into git config files is not allowed (aliases can hide `git push`).");
+  }
   if (BLOCKED_HOSTS.test(stripped)) deny("hosting provider APIs are not allowed without the owner's approval.");
 
   const tokens = tokenize(command);
@@ -269,6 +329,7 @@ function inspect(command) {
       // `npm exec`, `pnpm dlx`, `yarn dlx`: skip the subcommand, the runner's command word follows.
       if (afterWrapper && PACKAGE_MANAGERS.has(wrapperName) && PACKAGE_EXEC_SUBCOMMANDS.has(t)) continue;
       if (WRAPPERS.has(name)) {
+        if (name === "env") checkVarNames(tokens, i, name, true);
         afterWrapper = true;
         wrapperName = name;
         if (name === "xargs") viaXargs = true;
@@ -285,8 +346,13 @@ function inspect(command) {
       const [sub] = positionals(tokens, i, GIT_OPTS_WITH_VALUE, 1, "git");
       if (GIT_BLOCKED_SUBCOMMANDS.has(sub)) deny(`direct \`git ${sub}\` is not allowed; the operator pushes with an approved script.`);
       if (sub === "config") {
+        let afterConfig = false;
         for (let j = i + 1; j < tokens.length && tokens[j].v !== ";"; j++) {
-          if (/alias/i.test(tokens[j].v)) deny("`git config` of aliases is not allowed.");
+          const w = tokens[j];
+          if (/alias/i.test(w.v) || RISKY_GIT_KEY.test(w.v)) deny("`git config` of aliases/includes is not allowed.");
+          if (afterConfig && (w.dyn || w.bt)) deny("`git config` with a word built from expansion is not allowed.");
+          if (afterConfig && (w.v === "-e" || w.v === "--edit")) deny("`git config --edit` is not allowed.");
+          if (w.v === "config") afterConfig = true;
         }
       }
       if (["rm", "mv", "restore", "checkout"].includes(sub) && segmentArgs(tokens, i).some((a) => a.includes(".claude"))) {
