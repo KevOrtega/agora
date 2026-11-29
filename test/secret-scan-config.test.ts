@@ -42,6 +42,32 @@ export function findConfigViolations(toml: string): string[] {
   return violations;
 }
 
+/**
+ * Checks every `actions/checkout` step of a workflow: it must use `@v4` and set
+ * `persist-credentials: false` inside its own step (the next step starts at the next `- ` item).
+ */
+export function findCheckoutViolations(yaml: string): string[] {
+  const lines = yaml.split(/\r?\n/);
+  const violations: string[] = [];
+  let found = 0;
+  lines.forEach((line, i) => {
+    const m = /^\s*(?:-\s+)?uses:\s*(actions\/checkout)(@\S*)?\s*$/.exec(line);
+    if (!m) return;
+    found++;
+    if (m[2] !== "@v4") violations.push(`checkout step ${found}: expected actions/checkout@v4, got "${m[1]}${m[2] ?? ""}"`);
+    const rest = lines.slice(i + 1);
+    const end = rest.findIndex((l) => /^\s*-\s/.test(l));
+    const step = (end === -1 ? rest : rest.slice(0, end)).join("\n");
+    if (!/^\s*persist-credentials:\s*false\s*$/m.test(step)) {
+      violations.push(`checkout step ${found}: missing "persist-credentials: false"`);
+    }
+  });
+  if (found === 0) violations.push("no actions/checkout step found");
+  return violations;
+}
+
+const ciWorkflow = read(".github/workflows/ci.yml");
+
 const workflowGit = invocations(workflow).filter((i) => i.startsWith("gitleaks git"));
 const scripts = pkg.scripts["secret-scan"] ?? "";
 
@@ -118,6 +144,36 @@ describe("secret scan workflow", () => {
   it("does not track any .gitleaksignore file", () => {
     const files = execFileSync("git", ["ls-files"], { cwd: repoPath("."), encoding: "utf8" }).split("\n");
     expect(files.filter((f) => f === ".gitleaksignore" || f.endsWith("/.gitleaksignore"))).toEqual([]);
+  });
+});
+
+describe("ci workflow checkout", () => {
+  it("uses actions/checkout@v4 with persist-credentials: false", () => {
+    expect(findCheckoutViolations(ciWorkflow)).toEqual([]);
+  });
+
+  it("also accepts the secret-scan workflow checkout", () => {
+    expect(findCheckoutViolations(workflow)).toEqual([]);
+  });
+
+  it.each([
+    ["missing persist-credentials", "steps:\n  - uses: actions/checkout@v4\n  - run: npm ci"],
+    [
+      "persist-credentials: true",
+      "steps:\n  - uses: actions/checkout@v4\n    with:\n      persist-credentials: true\n  - run: npm ci",
+    ],
+    [
+      "persist-credentials only in a later step",
+      "steps:\n  - uses: actions/checkout@v4\n  - uses: actions/other@v1\n    with:\n      persist-credentials: false",
+    ],
+    [
+      "wrong version",
+      "steps:\n  - uses: actions/checkout@v3\n    with:\n      persist-credentials: false",
+    ],
+    ["unpinned version", "steps:\n  - uses: actions/checkout\n    with:\n      persist-credentials: false"],
+    ["no checkout step", "steps:\n  - run: npm ci"],
+  ])("rejects %s", (_name, yaml) => {
+    expect(findCheckoutViolations(yaml).length).toBeGreaterThan(0);
   });
 });
 
