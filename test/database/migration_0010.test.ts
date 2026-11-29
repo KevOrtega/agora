@@ -20,7 +20,8 @@ describe("migration 0010", () => {
     const migrations = await loadMigrations();
     await migrateUp(client, migrations);
     expect(await historyExists()).toBe(true);
-    expect(await migrateDown(client, migrations, 1)).toEqual(["0010"]);
+    const toRevert = migrations.filter((m) => m.version >= "0010").map((m) => m.version).reverse();
+    expect(await migrateDown(client, migrations, toRevert.length)).toEqual(toRevert);
     expect(await historyExists()).toBe(false);
     const fn = await db.query("SELECT 1 FROM pg_proc WHERE proname = 'order_status_history_reject_mutation'");
     expect(fn.rows).toHaveLength(0);
