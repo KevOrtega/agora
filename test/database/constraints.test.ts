@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "./slow_timeouts.js";
 import { PGlite } from "@electric-sql/pglite";
 import { insertAccount, insertBusiness, insertCustomer, insertTransfer } from "./fixtures.js";
 import { CHECK, FK, INTEGRITY, NIL_UUID, UNIQUE, expectPgError, freshDb } from "./helpers.js";

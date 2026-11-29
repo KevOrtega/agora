@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "./slow_timeouts.js";
 import { PGlite } from "@electric-sql/pglite";
 import {
   MigrationChecksumError,
@@ -152,6 +153,21 @@ describe("migration checksums and advisory lock (F0-2b criterion 1)", () => {
       down: "SELECT 1;",
     };
     expect(await migrateUp(createClient(db), [probe])).toEqual(["9999"]);
+  });
+
+  it("known limitation: statements that cannot run in a transaction fail and apply nothing", async () => {
+    const client = createClient(db);
+    const concurrent: Migration[] = [
+      { version: "0001", name: "t", up: "CREATE TABLE t2 (id int);", down: "DROP TABLE t2;" },
+      {
+        version: "0002",
+        name: "concurrent_index",
+        up: "CREATE INDEX CONCURRENTLY t2_id_idx ON t2 (id);",
+        down: "DROP INDEX t2_id_idx;",
+      },
+    ];
+    await expect(migrateUp(client, concurrent)).rejects.toThrow(/transaction block/);
+    expect((await objects(db)).tables).not.toContain("t2");
   });
 
   it("a failing migration applies nothing from the run", async () => {
