@@ -107,7 +107,7 @@ describe("full flows", () => {
   it("happy path: quote to delivered, history is ordered", async () => {
     const orderId = await insertOrder("pending_quote");
     const sm = await run(orderId, [
-      "quote_ready", "customer_confirmed", "business_confirmed", "business_shipped", "customer_confirmed_delivery",
+      "option_ready", "customer_confirms", "business_confirms", "business_ships", "customer_confirms_delivery",
     ]);
     expect(await sm.getStatus(orderId)).toBe("delivered");
     const history = await sm.getHistory(orderId);
@@ -117,40 +117,59 @@ describe("full flows", () => {
     for (let i = 1; i < history.length; i++) expect(history[i]!.from).toBe(history[i - 1]!.to);
   });
 
-  it("price change with top-up, then cancellation after confirming with the business", async () => {
+  it("T31: a price change stays in price_change_pending until the top-up is credited", async () => {
     const orderId = await insertOrder("sent_to_business");
-    const sm = await run(orderId, [
-      "business_price_changed", "price_topup_required", "price_topup_credited",
-      "customer_cancel_requested", "cancellation_confirmed",
-    ]);
+    const sm = await run(orderId, ["business_reports_price_change", "topup_credited"]);
+    expect(await sm.getStatus(orderId)).toBe("confirmed");
+    expect((await sm.getHistory(orderId)).map((h) => h.to)).toEqual(["price_change_pending", "confirmed"]);
+  });
+
+  it("customer cancellation is confirmed with the business before the order is cancelled", async () => {
+    const orderId = await insertOrder("confirmed");
+    const sm = await run(orderId, ["customer_cancels", "business_confirms_not_shipped"]);
+    expect(await sm.getStatus(orderId)).toBe("cancelled");
+  });
+
+  it("T11: a customer waiting for a top-up can cancel", async () => {
+    const orderId = await insertOrder("awaiting_topup");
+    const sm = await run(orderId, ["customer_cancels"]);
+    expect(await sm.getStatus(orderId)).toBe("cancelled");
+  });
+
+  it("T13: the business cannot sell after confirming", async () => {
+    const orderId = await insertOrder("confirmed");
+    const sm = await run(orderId, ["business_cannot_sell"]);
     expect(await sm.getStatus(orderId)).toBe("cancelled");
   });
 
   it("dispute is resolved to not_delivered", async () => {
     const orderId = await insertOrder("shipped");
-    const sm = await run(orderId, ["dispute_opened", "dispute_resolved_not_delivered"]);
+    const sm = await run(orderId, ["dispute_opened", "admin_resolves_with_refund"]);
     expect(await sm.getStatus(orderId)).toBe("not_delivered");
   });
 
   it("works for pay_on_delivery orders too", async () => {
     const orderId = await insertOrder("sent_to_business", "pay_on_delivery");
-    const sm = await run(orderId, ["business_confirmed"]);
+    const sm = await run(orderId, ["business_confirms"]);
     expect(await sm.getStatus(orderId)).toBe("confirmed");
   });
 });
 
 describe("invalid transitions", () => {
   const INVALID: Array<[OrderStatus, string]> = [
-    ["pending_quote", "business_confirmed"],
-    ["awaiting_customer", "business_shipped"],
-    ["sent_to_business", "business_shipped"],
-    ["confirmed", "customer_confirmed_delivery"],
-    ["confirmed", "cancellation_confirmed"], // a customer cancellation must go through cancellation_pending
-    ["shipped", "customer_cancel_requested"], // CU-03 1a: shipped orders cannot be cancelled
-    ["delivered", "business_shipped"],
-    ["cancelled", "business_confirmed"],
+    ["pending_quote", "business_confirms"],
+    ["awaiting_customer", "business_ships"],
+    ["sent_to_business", "business_ships"],
+    ["confirmed", "customer_confirms_delivery"],
+    ["confirmed", "business_confirms_not_shipped"], // a customer cancellation must go through cancellation_pending
+    ["shipped", "customer_cancels"], // CU-03 1a: shipped orders cannot be cancelled
+    ["confirmed", "dispute_opened"], // T27 allows disputes only from shipped and delivered
+    ["price_change_pending", "business_cannot_sell"],
+    ["awaiting_topup", "business_cannot_sell"],
+    ["delivered", "business_ships"],
+    ["cancelled", "business_confirms"],
     ["not_delivered", "dispute_opened"],
-    ["under_review", "business_shipped"],
+    ["under_review", "business_ships"],
     ["pending_quote", "unknown_event"],
   ];
 
@@ -169,13 +188,13 @@ describe("invalid transitions", () => {
     const sm = createOrderStateMachine(client);
     const orderId = await insertOrder("pending_quote");
     await expect(
-      sm.applyTransition({ orderId: NIL_UUID, event: "quote_ready", actorType: "system", idempotencyKey: key() }),
+      sm.applyTransition({ orderId: NIL_UUID, event: "option_ready", actorType: "system", idempotencyKey: key() }),
     ).rejects.toBeInstanceOf(OrderNotFoundError);
     await expect(
-      sm.applyTransition({ orderId, event: "quote_ready", actorType: "robot" as never, idempotencyKey: key() }),
+      sm.applyTransition({ orderId, event: "option_ready", actorType: "robot" as never, idempotencyKey: key() }),
     ).rejects.toBeInstanceOf(InvalidOrderInputError);
     await expect(
-      sm.applyTransition({ orderId, event: "quote_ready", actorType: "system", idempotencyKey: "" }),
+      sm.applyTransition({ orderId, event: "option_ready", actorType: "system", idempotencyKey: "" }),
     ).rejects.toBeInstanceOf(InvalidOrderInputError);
     await expect(
       sm.applyTransition({ orderId, event: "", actorType: "system", idempotencyKey: key() }),
@@ -189,8 +208,8 @@ describe("idempotency", () => {
     const sm = createOrderStateMachine(client);
     const orderId = await insertOrder("pending_quote");
     const k = key();
-    const first = await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: k });
-    const again = await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: k });
+    const first = await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: k });
+    const again = await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: k });
     expect(first.replayed).toBe(false);
     expect(again).toEqual({ ...first, replayed: true });
     expect(await sm.getHistory(orderId)).toHaveLength(1);
@@ -200,9 +219,9 @@ describe("idempotency", () => {
     const sm = createOrderStateMachine(client);
     const orderId = await insertOrder("pending_quote");
     const k = key();
-    await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: k });
-    await sm.applyTransition({ orderId, event: "customer_confirmed", actorType: "customer", idempotencyKey: key() });
-    const again = await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: k });
+    await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: k });
+    await sm.applyTransition({ orderId, event: "customer_confirms", actorType: "customer", idempotencyKey: key() });
+    const again = await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: k });
     expect(again).toMatchObject({ replayed: true, from: "pending_quote", to: "awaiting_customer" });
     expect(await statusOf(orderId)).toBe("sent_to_business");
     expect(await sm.getHistory(orderId)).toHaveLength(2);
@@ -212,9 +231,9 @@ describe("idempotency", () => {
     const sm = createOrderStateMachine(client);
     const orderId = await insertOrder("pending_quote");
     const k = key();
-    await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: k });
+    await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: k });
     await expect(
-      sm.applyTransition({ orderId, event: "customer_confirmed", actorType: "customer", idempotencyKey: k }),
+      sm.applyTransition({ orderId, event: "customer_confirms", actorType: "customer", idempotencyKey: k }),
     ).rejects.toBeInstanceOf(IdempotencyConflictError);
     expect(await statusOf(orderId)).toBe("awaiting_customer");
     expect(await sm.getHistory(orderId)).toHaveLength(1);
@@ -225,9 +244,9 @@ describe("idempotency", () => {
     const a = await insertOrder("pending_quote");
     const b = await insertOrder("pending_quote");
     const k = key();
-    await sm.applyTransition({ orderId: a, event: "quote_ready", actorType: "agent", idempotencyKey: k });
+    await sm.applyTransition({ orderId: a, event: "option_ready", actorType: "agent", idempotencyKey: k });
     await expect(
-      sm.applyTransition({ orderId: b, event: "quote_ready", actorType: "agent", idempotencyKey: k }),
+      sm.applyTransition({ orderId: b, event: "option_ready", actorType: "agent", idempotencyKey: k }),
     ).rejects.toBeInstanceOf(IdempotencyConflictError);
     expect(await statusOf(b)).toBe("pending_quote");
   });
@@ -238,7 +257,7 @@ describe("idempotency", () => {
     const a = await insertOrder("pending_quote");
     const b = await insertOrder("pending_quote");
     const k = key();
-    await createOrderStateMachine(client).applyTransition({ orderId: a, event: "quote_ready", actorType: "agent", idempotencyKey: k });
+    await createOrderStateMachine(client).applyTransition({ orderId: a, event: "option_ready", actorType: "agent", idempotencyKey: k });
     const blind: SqlClient = {
       ...client,
       transaction: (fn) =>
@@ -253,7 +272,7 @@ describe("idempotency", () => {
         ),
     };
     await expect(
-      createOrderStateMachine(blind).applyTransition({ orderId: b, event: "quote_ready", actorType: "agent", idempotencyKey: k }),
+      createOrderStateMachine(blind).applyTransition({ orderId: b, event: "option_ready", actorType: "agent", idempotencyKey: k }),
     ).rejects.toBeInstanceOf(IdempotencyConflictError);
     expect(await statusOf(b)).toBe("pending_quote");
   });
@@ -276,7 +295,7 @@ describe("atomicity and concurrency", () => {
         ),
     };
     await expect(
-      createOrderStateMachine(failing).applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: key() }),
+      createOrderStateMachine(failing).applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: key() }),
     ).rejects.toThrow("simulated failure");
     expect(await statusOf(orderId)).toBe("pending_quote");
     expect(await createOrderStateMachine(client).getHistory(orderId)).toEqual([]);
@@ -305,7 +324,7 @@ describe("atomicity and concurrency", () => {
         );
       },
     };
-    await createOrderStateMachine(recording).applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: key() });
+    await createOrderStateMachine(recording).applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: key() });
     expect(transactions).toBe(1);
     expect(statements).toHaveLength(4);
     expect(statements[0]).toMatch(/^SELECT status FROM orders WHERE id = \$1 FOR UPDATE$/);
@@ -316,10 +335,10 @@ describe("atomicity and concurrency", () => {
 
   it("of two concurrent different events, exactly one wins", async () => {
     const sm = createOrderStateMachine(client);
-    const orderId = await insertOrder("sent_to_business");
+    const orderId = await insertOrder("awaiting_customer");
     const results = await Promise.allSettled([
-      sm.applyTransition({ orderId, event: "business_confirmed", actorType: "business", idempotencyKey: key() }),
-      sm.applyTransition({ orderId, event: "business_cannot_sell", actorType: "business", idempotencyKey: key() }),
+      sm.applyTransition({ orderId, event: "customer_confirms", actorType: "customer", idempotencyKey: key() }),
+      sm.applyTransition({ orderId, event: "customer_declines", actorType: "customer", idempotencyKey: key() }),
     ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const rejected = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
@@ -333,8 +352,8 @@ describe("atomicity and concurrency", () => {
     const orderId = await insertOrder("sent_to_business");
     const k = key();
     const results = await Promise.all([
-      sm.applyTransition({ orderId, event: "business_confirmed", actorType: "business", idempotencyKey: k }),
-      sm.applyTransition({ orderId, event: "business_confirmed", actorType: "business", idempotencyKey: k }),
+      sm.applyTransition({ orderId, event: "business_confirms", actorType: "business", idempotencyKey: k }),
+      sm.applyTransition({ orderId, event: "business_confirms", actorType: "business", idempotencyKey: k }),
     ]);
     expect(results.map((r) => r.replayed).sort()).toEqual([false, true]);
     expect(await sm.getHistory(orderId)).toHaveLength(1);
@@ -345,7 +364,7 @@ describe("migration 0010 constraints", () => {
   it("history rows are immutable and cannot be deleted or truncated", async () => {
     const sm = createOrderStateMachine(client);
     const orderId = await insertOrder("pending_quote");
-    await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: key() });
+    await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: key() });
     await expectPgError(db.query("UPDATE order_status_history SET event = 'x'"), { code: INTEGRITY });
     await expectPgError(db.query("DELETE FROM order_status_history"), { code: INTEGRITY });
     await expectPgError(db.query("TRUNCATE order_status_history"), { code: INTEGRITY });
@@ -369,7 +388,7 @@ describe("migration 0010 constraints", () => {
     await db.exec("SET ROLE agora_app");
     try {
       const sm = createOrderStateMachine(client);
-      await sm.applyTransition({ orderId, event: "quote_ready", actorType: "agent", idempotencyKey: key() });
+      await sm.applyTransition({ orderId, event: "option_ready", actorType: "agent", idempotencyKey: key() });
       expect(await sm.getHistory(orderId)).toHaveLength(1);
       await expect(db.query("UPDATE order_status_history SET event = 'x'")).rejects.toThrow(/permission denied/);
       await expect(db.query("DELETE FROM order_status_history")).rejects.toThrow(/permission denied/);
