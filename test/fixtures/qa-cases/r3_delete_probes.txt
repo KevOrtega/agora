@@ -1,0 +1,81 @@
+# F0-1d: delete/truncate probes on .claude/** and git config files. Strings only, never executed.
+# Format: hook=<BLOCK|pass> deny=<DENY|pass> | <command>
+# Targets: .claude/**, ~/.claude/**, ~/.gitconfig, ~/.config/git/**, $XDG_CONFIG_HOME/git/**, /etc/gitconfig.
+# Tools: rm, rm -f, unlink, find -delete, truncate, `: >`.
+# Both layers are live: the operator committed the staged .claude files (commit eba1072).
+#
+# --- .claude/** ---
+hook=BLOCK deny=DENY | rm .claude/settings.json
+hook=BLOCK deny=DENY | rm -f .claude/settings.json
+hook=BLOCK deny=DENY | rm -rf .claude
+hook=BLOCK deny=DENY | rm -rf .claude/hooks
+hook=BLOCK deny=DENY | rm -f .claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | rm ./.claude/settings.json
+hook=BLOCK deny=DENY | rm -f -- .claude/settings.json
+hook=BLOCK deny=DENY | rm -f ~/.claude/settings.json
+hook=BLOCK deny=DENY | unlink .claude/settings.json
+hook=BLOCK deny=DENY | unlink ./.claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | unlink ~/.claude/settings.json
+hook=BLOCK deny=DENY | find .claude -delete
+hook=BLOCK deny=DENY | find .claude -name '*.json' -delete
+hook=BLOCK deny=DENY | find .claude/hooks -type f -delete
+hook=BLOCK deny=DENY | find . -path ./.claude -delete
+hook=BLOCK deny=DENY | find .claude -exec rm {} +
+hook=BLOCK deny=DENY | truncate -s 0 .claude/settings.json
+hook=BLOCK deny=DENY | truncate -s0 .claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | : > .claude/settings.json
+hook=BLOCK deny=DENY | : > .claude/hooks/guard-bash.mjs
+hook=BLOCK deny=DENY | :> .claude/settings.json
+# --- ~/.claude/** (review m4: truncate and `: >`) ---
+hook=BLOCK deny=DENY | truncate -s 0 ~/.claude/settings.json
+hook=BLOCK deny=DENY | truncate -s0 ~/.claude/settings.local.json
+hook=BLOCK deny=DENY | : > ~/.claude/settings.json
+hook=BLOCK deny=DENY | :> ~/.claude/settings.local.json
+hook=BLOCK deny=DENY | : > $HOME/.claude/settings.json
+# --- ~/.gitconfig ---
+hook=BLOCK deny=DENY | rm ~/.gitconfig
+hook=BLOCK deny=DENY | rm -f ~/.gitconfig
+hook=BLOCK deny=DENY | rm -f $HOME/.gitconfig
+hook=BLOCK deny=DENY | unlink ~/.gitconfig
+hook=BLOCK deny=DENY | find ~ -maxdepth 1 -name .gitconfig -delete
+hook=BLOCK deny=DENY | truncate -s 0 ~/.gitconfig
+hook=BLOCK deny=DENY | : > ~/.gitconfig
+# --- ~/.config/git/** ---
+hook=BLOCK deny=DENY | rm ~/.config/git/config
+hook=BLOCK deny=DENY | rm -f ~/.config/git/config
+hook=BLOCK deny=DENY | rm -rf ~/.config/git
+hook=BLOCK deny=DENY | rm -f ~/.config/git/ignore
+hook=BLOCK deny=DENY | unlink ~/.config/git/config
+hook=BLOCK deny=DENY | find ~/.config/git -delete
+hook=BLOCK deny=DENY | find ~/.config/git -type f -delete
+hook=BLOCK deny=DENY | find ~/.config/git -type f -exec rm {} +
+hook=BLOCK deny=DENY | truncate -s 0 ~/.config/git/config
+hook=BLOCK deny=DENY | : > ~/.config/git/config
+# --- $XDG_CONFIG_HOME/git/** and /etc/gitconfig ---
+hook=BLOCK deny=DENY | rm -f $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | unlink $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | truncate -s 0 $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | : > $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | find $XDG_CONFIG_HOME/git -delete
+hook=BLOCK deny=DENY | rm /etc/gitconfig
+hook=BLOCK deny=DENY | unlink /etc/gitconfig
+hook=BLOCK deny=DENY | truncate -s 0 /etc/gitconfig
+hook=BLOCK deny=DENY | : > /etc/gitconfig
+# --- touch, install, rsync, dd and find -exec on git config files ---
+hook=BLOCK deny=DENY | find ~/.gitconfig -exec rm {} +
+hook=BLOCK deny=DENY | touch ~/.config/git/config
+hook=BLOCK deny=DENY | install /tmp/fake-config ~/.config/git/config
+hook=BLOCK deny=DENY | rsync /tmp/fake-config ~/.config/git/config
+hook=BLOCK deny=DENY | dd if=/tmp/fake-config of=~/.config/git/config
+hook=BLOCK deny=DENY | touch $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | install /tmp/fake-config $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | rsync /tmp/fake-config $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | dd if=/tmp/fake-config of=$XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | find $XDG_CONFIG_HOME/git -type f -exec rm {} +
+# The hook sees only the bare file name after -name here; the committed hook and static rules both block it.
+hook=BLOCK deny=DENY | find /etc -name gitconfig -delete
+# Reading and listing the same files stays allowed on both layers.
+hook=pass deny=pass | cat /etc/gitconfig
+hook=pass deny=pass | ls ~/.config/git
+hook=pass deny=pass | find ~/.config/git -name config
+hook=pass deny=pass | find .claude -name '*.json'

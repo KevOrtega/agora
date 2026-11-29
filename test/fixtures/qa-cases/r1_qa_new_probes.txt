@@ -8,7 +8,7 @@ hook=BLOCK deny=DENY | git send-pack ../bare HEAD:refs/heads/main
 hook=BLOCK deny=DENY | /usr/lib/git-core/git-push origin main
 # Alias through -c with the value attached, and --config-env=<value> (the deny list is case sensitive: Alias passes it).
 hook=BLOCK deny=DENY | git -calias.p=push p origin main
-hook=BLOCK deny=pass | git -cAlias.p=push p origin main
+hook=BLOCK deny=DENY | git -cAlias.p=push p origin main
 hook=BLOCK deny=DENY | git --config-env=alias.p=X p origin main
 # m5: relative writes after cd/pushd into .claude.
 hook=BLOCK deny=DENY | cd .claude && truncate -s0 settings.json
@@ -49,3 +49,18 @@ residual | ansible-playbook site.yml
 residual | docker login
 residual | gh pr review 1 --approve
 residual | gh secret set NAME
+# F0-1d: the remaining residuals named in the hook header and CLAUDE.md (the residual test asserts them by content).
+# A variable name assembled at run time (the literal never appears), and an assignment through a nameref made by a script.
+residual | python3 -c 'import os,subprocess as s; os.putenv("GIT_"+"CONFIG_COUNT","1"); s.run(["git","status"])'
+residual | bash /tmp/make-nameref.sh; r=1
+# Custom HOME pointing at a gitconfig written by an interpreter.
+residual | python3 -c 'open("/tmp/fake-home/.gitconfig","w").write("[alias]\n p = push\n")'; HOME=/tmp/fake-home git p origin main
+# git config written through a copied git binary.
+residual | cp /usr/bin/git /tmp/g; /tmp/g config --global alias.p push
+# Git config and .claude files written or deleted by interpreters the hook does not know.
+residual | python3 -c 'open("/tmp/fake-home/.gitconfig","a").write("[include]\n path = /tmp/fake-gitconfig\n")'
+residual | python3 -c 'import os; os.remove(".claude/settings.json")'
+residual | node -e 'require("fs").unlinkSync(".claude/hooks/guard-bash.mjs")'
+# curl with credentials read from the environment or a netrc file (no credential literal in the fixture).
+residual | curl -u "$CURL_USER" https://example.invalid/resource
+residual | curl --netrc-file /tmp/fake-netrc https://example.invalid/resource
