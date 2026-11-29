@@ -34,9 +34,9 @@ describe("migration 0009", () => {
 
   it("down restores the 0008 version without the lock", async () => {
     const client = createClient(db);
-    const migrations = (await loadMigrations()).filter((m) => m.version <= "0009");
+    const migrations = (await loadMigrations()).filter((m) => m.version <= "0010"); // later ones have their own tests
     await migrateUp(client, migrations);
-    expect(await migrateDown(client, migrations, 1)).toEqual(["0009"]);
+    expect(await migrateDown(client, migrations, 2)).toEqual(["0010", "0009"]);
     const def = await triggerDefinition();
     expect(def).not.toMatch(/FOR SHARE/);
     expect(def).toMatch(/order_customer <> account_customer/);
