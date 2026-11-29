@@ -34,7 +34,7 @@ describe("migration 0009", () => {
 
   it("down restores the 0008 version without the lock", async () => {
     const client = createClient(db);
-    const migrations = await loadMigrations();
+    const migrations = (await loadMigrations()).filter((m) => m.version <= "0009");
     await migrateUp(client, migrations);
     expect(await migrateDown(client, migrations, 1)).toEqual(["0009"]);
     const def = await triggerDefinition();
@@ -44,7 +44,7 @@ describe("migration 0009", () => {
 
   it("up -> down -> up keeps the lock clause", async () => {
     const client = createClient(db);
-    const migrations = await loadMigrations();
+    const migrations = (await loadMigrations()).filter((m) => m.version <= "0009");
     await migrateUp(client, migrations);
     await migrateDown(client, migrations, 1);
     await migrateUp(client, migrations);
