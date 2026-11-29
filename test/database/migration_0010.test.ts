@@ -17,7 +17,7 @@ async function historyExists(): Promise<boolean> {
 describe("migration 0010", () => {
   it("up creates the table; down drops it and its function; up again works", async () => {
     const client = createClient(db);
-    const migrations = (await loadMigrations()).filter((m) => m.version <= "0010");
+    const migrations = (await loadMigrations()).filter((m) => m.version <= "0010"); // later ones have their own tests
     await migrateUp(client, migrations);
     expect(await historyExists()).toBe(true);
     expect(await migrateDown(client, migrations, 1)).toEqual(["0010"]);

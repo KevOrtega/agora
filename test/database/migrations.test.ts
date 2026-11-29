@@ -14,7 +14,7 @@ import { createClient } from "./pglite_client.js";
 
 const APP_TABLES = [
   "business_status_history", "businesses", "customers", "ledger_accounts", "ledger_entries", "ledger_transactions",
-  "order_status_history", "orders", "products", "schema_migrations",
+  "order_status_history", "orders", "products", "schema_migrations", "topups",
 ];
 
 async function objects(db: PGlite) {
