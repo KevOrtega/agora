@@ -24,5 +24,7 @@ jobs:
           # Succeeds only if, inside the namespace, lo came up, node ran, and the fetch was rejected.
           # Node exits 0 only in the rejection handler (1 if the fetch resolves); any setup error fails the step.
           sudo env "PATH=$PATH" "HOME=$HOME" unshare --net -- bash -ec 'ip link set lo up && exec sudo -u "$0" env "PATH=$PATH" "HOME=$HOME" node -e "fetch(\"https://example.com\").then(() => process.exit(1), () => process.exit(0))"' "$(id -un)"
+          # Same for a raw TCP connection to a literal IP (no DNS): it must fail with a network-unreachable error.
+          sudo env "PATH=$PATH" "HOME=$HOME" unshare --net -- bash -ec 'ip link set lo up && exec sudo -u "$0" env "PATH=$PATH" "HOME=$HOME" node -e "const s = require(\"node:net\").connect({ host: \"192.0.2.1\", port: 80 }); s.on(\"connect\", () => process.exit(1)); s.on(\"error\", (e) => process.exit([\"ENETUNREACH\", \"EHOSTUNREACH\", \"ENETDOWN\"].includes(e.code) ? 0 : 1)); setTimeout(() => process.exit(1), 10000)"' "$(id -un)"
       - name: Tests with the network blocked (loopback-only namespace)
         run: sudo env "PATH=$PATH" "HOME=$HOME" unshare --net -- bash -c 'ip link set lo up && exec sudo -u "$0" env "PATH=$PATH" "HOME=$HOME" npm test' "$(id -un)"

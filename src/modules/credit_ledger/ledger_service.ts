@@ -8,7 +8,7 @@ import {
 } from "./errors.js";
 
 export type Direction = "debit" | "credit";
-export type LedgerKind = "topup" | "order_debit" | "refund" | "commission" | "payout" | "adjustment";
+export type LedgerKind = "topup" | "order_debit" | "refund" | "commission" | "payout" | "adjustment" | "payable_transfer";
 
 export interface LedgerEntry {
   accountId: string;
@@ -96,6 +96,8 @@ type AccountType =
   | "business_payable"
   | "platform_commission"
   | "topup_clearing"
+  // Reserved for the payout flow (business_payouts, a later task): no operation uses it yet.
+  // The account type already exists in the schema (migration 0002).
   | "payout_clearing";
 
 interface AccountRef {
@@ -385,7 +387,7 @@ export function createCreditLedger(db: SqlClient): CreditLedger {
       const amount = requireAmount(input.amountMinor, "amountMinor");
       return run(db, {
         idempotencyKey: key,
-        kind: "order_debit",
+        kind: "payable_transfer",
         customerId,
         legs: [
           { account: customerAccount(customerId), direction: "debit", amountMinor: amount, orderId },

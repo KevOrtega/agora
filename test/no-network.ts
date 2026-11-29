@@ -15,8 +15,12 @@ import { afterEach, beforeEach } from "vitest";
  * net.connect/createConnection/Socket.prototype.connect, tls.connect, dns.lookup, dns.resolve*, dns.reverse,
  * dns.lookupService, the same on dns.promises, and the Resolver prototypes.
  *
- * Not covered (residual): native addons, child processes, UDP (dgram), and code that captured a reference to an
- * original function before the guard was installed.
+ * Loopback host names (`localhost`) are also checked after resolution: the address returned by the lookup that net
+ * uses (default or a custom `lookup` option) must be loopback, otherwise the attempt is blocked and recorded.
+ *
+ * Not covered (residual): native addons, child processes, `worker_threads` (a worker has its own module registry, so
+ * the patches do not apply there), UDP (dgram), and code that captured a reference to an original function before
+ * the guard was installed. The CI network namespace is the backstop for all of these.
  */
 
 export class NetworkBlockedError extends Error {
@@ -105,7 +109,21 @@ interface PatchSpec {
   readonly api: string;
   readonly promise: boolean;
   readonly hosts: (args: unknown[]) => string[];
+  /** True when connect options (with a possible `lookup`) can be among the arguments. */
+  readonly connects?: boolean;
 }
+
+function isLoopbackAddress(address: string): boolean {
+  const a = normalizeHost(address);
+  return a === "::1" || /^127(\.\d{1,3}){3}$/.test(a) || /^::ffff:127(\.\d{1,3}){3}$/.test(a);
+}
+
+type LookupCallback = (err: Error | null, address?: unknown, family?: number) => void;
+type LookupFn = (hostname: string, options: unknown, callback: LookupCallback) => void;
+
+/** Options objects whose host is the `localhost` name (resolved at connect time, so it needs an address check). */
+const hasLoopbackName = (o: unknown): o is Obj =>
+  isObject(o) && hostsFromOptions(o).some((h) => normalizeHost(h) === "localhost");
 
 const DNS_FN = /^(resolve|reverse$|lookupService$)/;
 
@@ -122,14 +140,14 @@ function buildSpecs(): PatchSpec[] {
   const promisesResolverProto = (dns.promises.Resolver as unknown as { prototype: Obj }).prototype;
   return [
     { owner: globalThis as unknown as Obj, key: "fetch", api: "fetch", promise: true, hosts: fetchHosts },
-    { owner: http as unknown as Obj, key: "request", api: "http.request", promise: false, hosts: httpHosts },
-    { owner: http as unknown as Obj, key: "get", api: "http.get", promise: false, hosts: httpHosts },
-    { owner: https as unknown as Obj, key: "request", api: "https.request", promise: false, hosts: httpHosts },
-    { owner: https as unknown as Obj, key: "get", api: "https.get", promise: false, hosts: httpHosts },
-    { owner: net as unknown as Obj, key: "connect", api: "net.connect", promise: false, hosts: netHosts },
-    { owner: net as unknown as Obj, key: "createConnection", api: "net.createConnection", promise: false, hosts: netHosts },
-    { owner: net.Socket.prototype as unknown as Obj, key: "connect", api: "net.Socket.prototype.connect", promise: false, hosts: netHosts },
-    { owner: tls as unknown as Obj, key: "connect", api: "tls.connect", promise: false, hosts: netHosts },
+    { owner: http as unknown as Obj, key: "request", api: "http.request", promise: false, hosts: httpHosts, connects: true },
+    { owner: http as unknown as Obj, key: "get", api: "http.get", promise: false, hosts: httpHosts, connects: true },
+    { owner: https as unknown as Obj, key: "request", api: "https.request", promise: false, hosts: httpHosts, connects: true },
+    { owner: https as unknown as Obj, key: "get", api: "https.get", promise: false, hosts: httpHosts, connects: true },
+    { owner: net as unknown as Obj, key: "connect", api: "net.connect", promise: false, hosts: netHosts, connects: true },
+    { owner: net as unknown as Obj, key: "createConnection", api: "net.createConnection", promise: false, hosts: netHosts, connects: true },
+    { owner: net.Socket.prototype as unknown as Obj, key: "connect", api: "net.Socket.prototype.connect", promise: false, hosts: netHosts, connects: true },
+    { owner: tls as unknown as Obj, key: "connect", api: "tls.connect", promise: false, hosts: netHosts, connects: true },
     ...dnsSpecs(dnsApi, "dns", false, true),
     ...dnsSpecs(dnsPromises, "dns.promises", true, true),
     ...dnsSpecs(resolverProto, "dns.Resolver.prototype", false, false),
@@ -151,11 +169,45 @@ export function createNetworkBlocker(options: NetworkBlockerOptions): NetworkBlo
   const attempts: NetworkAttempt[] = [];
   const saved: Array<{ spec: PatchSpec; original: unknown }> = [];
 
+  /** Copy of the options whose lookup (custom or default) must resolve to a loopback address. */
+  const withCheckedLookup = (spec: PatchSpec, connectOptions: Obj): Obj => {
+    const custom = connectOptions.lookup;
+    const base: LookupFn = typeof custom === "function" ? (custom as LookupFn) : (dns.lookup as unknown as LookupFn);
+    const checked: LookupFn = (hostname, lookupOptions, callback) => {
+      const [opts, cb] = typeof lookupOptions === "function" ? [{}, lookupOptions as LookupCallback] : [lookupOptions, callback];
+      base(hostname, opts, (err, address, family) => {
+        if (err) return cb(err, address, family);
+        const addresses = Array.isArray(address)
+          ? address.map((a: unknown) => (isObject(a) ? String(a.address) : String(a)))
+          : [String(address)];
+        const offending = addresses.find((a) => !isLoopbackAddress(a));
+        if (offending === undefined) return cb(null, address, family);
+        attempts.push({ api: `${spec.api} (lookup)`, host: offending });
+        return cb(new NetworkBlockedError(`Network access blocked in tests: ${spec.api} resolved to a non-loopback address`));
+      });
+    };
+    return { ...connectOptions, lookup: checked };
+  };
+
+  /** Copies the arguments, replacing `localhost` options with ones whose lookup is checked. */
+  const checkLookups = (spec: PatchSpec, args: unknown[]): unknown[] =>
+    args.map((arg) => {
+      if (Array.isArray(arg) && hasLoopbackName(arg[0])) {
+        // Keep the symbol marker net puts on its normalized `[options, cb]` arrays.
+        const copy: unknown[] = Object.assign([], arg);
+        copy[0] = withCheckedLookup(spec, arg[0]);
+        return copy;
+      }
+      return hasLoopbackName(arg) ? withCheckedLookup(spec, arg) : arg;
+    });
+
   const wrap = (spec: PatchSpec, original: AnyFn): AnyFn =>
     function (this: unknown, ...args: unknown[]): unknown {
       const hosts = spec.hosts(args);
       const offending = hosts.find((h) => !LOOPBACK_HOSTS.has(normalizeHost(h)));
-      if (options.allowLoopback && offending === undefined) return original.apply(this, args);
+      if (options.allowLoopback && offending === undefined) {
+        return original.apply(this, spec.connects ? checkLookups(spec, args) : args);
+      }
       attempts.push({ api: spec.api, host: offending ?? hosts[0] ?? "<none>" });
       const error = new NetworkBlockedError(`Network access blocked in tests: ${spec.api}`);
       if (spec.promise) return Promise.reject(error);
@@ -164,7 +216,8 @@ export function createNetworkBlocker(options: NetworkBlockerOptions): NetworkBlo
 
   return {
     get attempts() {
-      return attempts;
+      // A copy: callers can neither hide nor forge recorded attempts.
+      return structuredClone(attempts);
     },
     install() {
       if (saved.length > 0) throw new Error("Network blocker is already installed");
