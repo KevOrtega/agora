@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "../database/slow_timeouts.js";
 import { PGlite } from "@electric-sql/pglite";
 import {
   IdempotencyConflictError,

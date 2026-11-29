@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "../database/slow_timeouts.js";
 import { PGlite } from "@electric-sql/pglite";
 import { IdempotencyConflictError, createCreditLedger, type CreditLedger } from "../../src/modules/credit_ledger/index.js";
 import type { SqlClient } from "../../src/modules/database/index.js";

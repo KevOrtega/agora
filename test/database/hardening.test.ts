@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import "./slow_timeouts.js";
 import { PGlite } from "@electric-sql/pglite";
 import { insertAccount, insertBusiness, insertCustomer } from "./fixtures.js";
-import { INTEGRITY, expectPgError, freshDb } from "./helpers.js";
+import { loadMigrations, migrateDown, migrateUp } from "../../src/modules/database/index.js";
+import { createClient } from "./pglite_client.js";
+import { FK, INTEGRITY, NIL_UUID, expectPgError, freshDb } from "./helpers.js";
 
 let db: PGlite;
 beforeEach(async () => { db = await freshDb(); });
@@ -120,11 +123,143 @@ describe("ledger entry order ownership (F0-2b criterion 4)", () => {
     },
   );
 
-  it("does not restrict accounts without a customer owner", async () => {
-    const { otherOrder } = await setup();
-    const business = await insertBusiness(db);
-    const payable = await insertAccount(db, "business_payable", { businessId: business });
-    await insertEntry(payable, otherOrder);
+  describe("business_payable accounts (F0-2d)", () => {
+    async function orderFor(customerId: string, businessId: string | null) {
+      return (await db.query<{ id: string }>(
+        "INSERT INTO orders (customer_id, business_id, payment_mode, status) VALUES ($1, $2, 'prepaid', 'confirmed') RETURNING id",
+        [customerId, businessId],
+      )).rows[0]!.id;
+    }
+
+    async function setupBusiness() {
+      const customer = await insertCustomer(db);
+      const business = await insertBusiness(db);
+      const otherBusiness = await insertBusiness(db);
+      const payable = await insertAccount(db, "business_payable", { businessId: business });
+      return { customer, business, otherBusiness, payable };
+    }
+
+    it("accepts an entry for an order of the account's business", async () => {
+      const { customer, business, payable } = await setupBusiness();
+      await insertEntry(payable, await orderFor(customer, business));
+    });
+
+    it("accepts an entry without order", async () => {
+      const { payable } = await setupBusiness();
+      await insertEntry(payable, null);
+    });
+
+    it("rejects an entry whose order belongs to another business", async () => {
+      const { customer, otherBusiness, payable } = await setupBusiness();
+      await expectPgError(insertEntry(payable, await orderFor(customer, otherBusiness)), {
+        code: INTEGRITY,
+        message: /does not belong to the business/,
+      });
+    });
+
+    it("rejects an entry whose order has no business assigned", async () => {
+      const { customer, payable } = await setupBusiness();
+      await expectPgError(insertEntry(payable, await orderFor(customer, null)), {
+        code: INTEGRITY,
+        message: /does not belong to the business/,
+      });
+    });
+
+    it("still leaves a nonexistent order to the foreign key", async () => {
+      const { payable } = await setupBusiness();
+      await expectPgError(insertEntry(payable, NIL_UUID), { code: FK });
+    });
+  });
+
+  describe("changing the owner of an order that has entries (F0-2d)", () => {
+    async function withEntries() {
+      const customer = await insertCustomer(db);
+      const business = await insertBusiness(db);
+      const payable = await insertAccount(db, "business_payable", { businessId: business });
+      const balance = await insertAccount(db, "customer_balance", { customerId: customer });
+      const order = (await db.query<{ id: string }>(
+        "INSERT INTO orders (customer_id, business_id, payment_mode, status) VALUES ($1, $2, 'prepaid', 'confirmed') RETURNING id",
+        [customer, business],
+      )).rows[0]!.id;
+      await db.transaction(async (tx) => {
+        const t = await tx.query<{ id: string }>(
+          "INSERT INTO ledger_transactions (idempotency_key, kind) VALUES (gen_random_uuid()::text, 'adjustment') RETURNING id",
+        );
+        await tx.query(
+          "INSERT INTO ledger_entries (transaction_id, account_id, order_id, direction, amount_minor) VALUES ($1, $2, $4, 'credit', 100), ($1, $3, $4, 'debit', 100)",
+          [t.rows[0]!.id, payable, balance, order],
+        );
+      });
+      return { order, payable, balance };
+    }
+
+    it("rejects changing the business or the customer of an order referenced by entries", async () => {
+      const { order } = await withEntries();
+      const otherBusiness = await insertBusiness(db);
+      const otherCustomer = await insertCustomer(db);
+      await expectPgError(db.query("UPDATE orders SET business_id = $2 WHERE id = $1", [order, otherBusiness]), {
+        code: INTEGRITY,
+        message: /cannot change the business/,
+      });
+      await expectPgError(db.query("UPDATE orders SET business_id = NULL WHERE id = $1", [order]), {
+        code: INTEGRITY,
+        message: /cannot change the business/,
+      });
+      await expectPgError(db.query("UPDATE orders SET customer_id = $2 WHERE id = $1", [order, otherCustomer]), {
+        code: INTEGRITY,
+        message: /cannot change the customer/,
+      });
+    });
+
+    it("allows other updates, and owner changes on orders without entries", async () => {
+      const { order } = await withEntries();
+      await db.query("UPDATE orders SET status = 'delivered' WHERE id = $1", [order]);
+      const customer = await insertCustomer(db);
+      const free = (await db.query<{ id: string }>(
+        "INSERT INTO orders (customer_id, payment_mode, status) VALUES ($1, 'prepaid', 'pending_quote') RETURNING id", [customer],
+      )).rows[0]!.id;
+      const business = await insertBusiness(db);
+      await db.query("UPDATE orders SET business_id = $2 WHERE id = $1", [free, business]);
+    });
+
+    it("allows assigning the business when only customer-side entries exist", async () => {
+      const customer = await insertCustomer(db);
+      const balance = await insertAccount(db, "customer_balance", { customerId: customer });
+      const order = (await db.query<{ id: string }>(
+        "INSERT INTO orders (customer_id, payment_mode, status) VALUES ($1, 'prepaid', 'pending_quote') RETURNING id", [customer],
+      )).rows[0]!.id;
+      await insertEntry(balance, order);
+      await db.query("UPDATE orders SET business_id = $2 WHERE id = $1", [order, await insertBusiness(db)]);
+    });
+
+    it("keeps ledger account owners immutable for every role (0006 trigger)", async () => {
+      const { payable } = await withEntries();
+      const other = await insertBusiness(db);
+      await expectPgError(db.query("UPDATE ledger_accounts SET business_id = $2 WHERE id = $1", [payable, other]), {
+        code: INTEGRITY,
+        message: /immutable/,
+      });
+    });
+  });
+});
+
+describe("migration 0005 when the agora_app role already exists (F0-2d)", () => {
+  it("is idempotent: keeps the existing role and still applies the grants", async () => {
+    const pre = new PGlite();
+    try {
+      await pre.exec("CREATE ROLE agora_app NOLOGIN");
+      const before = (await pre.query<{ oid: number }>("SELECT oid FROM pg_roles WHERE rolname = 'agora_app'")).rows[0]!.oid;
+      await migrateUp(createClient(pre), await loadMigrations());
+      const roles = await pre.query<{ oid: number }>("SELECT oid FROM pg_roles WHERE rolname = 'agora_app'");
+      expect(roles.rows).toHaveLength(1);
+      expect(roles.rows[0]!.oid).toBe(before);
+      const grants = await pre.query<{ ok: boolean }>("SELECT has_table_privilege('agora_app', 'ledger_entries', 'INSERT') AS ok");
+      expect(grants.rows[0]!.ok).toBe(true);
+      await migrateDown(createClient(pre), await loadMigrations());
+      await migrateUp(createClient(pre), await loadMigrations());
+    } finally {
+      await pre.close();
+    }
   });
 });
 

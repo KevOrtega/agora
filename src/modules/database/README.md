@@ -13,6 +13,41 @@ Never edit a migration that has been applied: add a new one.
   `MigrationChecksumError` before doing anything. Rows with a NULL checksum (databases migrated
   before checksums existed) are backfilled from the current files.
 
+### Known limitation: statements that cannot run in a transaction
+
+Because a run is a single transaction, a migration cannot contain `CREATE INDEX CONCURRENTLY`,
+`VACUUM`, `ALTER TYPE ... ADD VALUE` used in the same run, or anything else PostgreSQL refuses
+inside a transaction block: the run fails (`... cannot run inside a transaction block`) and
+applies nothing (covered by `test/database/migrations.test.ts`). There is no opt-in for it on
+purpose: the advisory lock is transaction-level, so a non-transactional step would run
+unprotected. How to handle it when it is needed:
+
+1. Put the plain, locking form (`CREATE INDEX IF NOT EXISTS ...`) in the migration, which is
+   fine on small or new tables.
+2. For a large live table, create the index by hand as the owner role before deploying, with
+   `CREATE INDEX CONCURRENTLY IF NOT EXISTS <same name> ...`; the migration's
+   `IF NOT EXISTS` then becomes a no-op. Record the manual step in the PR.
+
+### Ledger account immutability (migration 0006)
+
+`ledger_accounts_immutable` is a `BEFORE UPDATE ... FOR EACH ROW` trigger that raises for
+**every** role, including the owner and superusers (only `SELECT ... FOR UPDATE` row locks pass,
+as they fire no UPDATE triggers). A future migration that must update `ledger_accounts` (for
+example to add a column and backfill it) has to run, inside its own transaction:
+
+```sql
+ALTER TABLE ledger_accounts DISABLE TRIGGER ledger_accounts_immutable;
+-- ... the UPDATE ...
+ALTER TABLE ledger_accounts ENABLE TRIGGER ledger_accounts_immutable;
+```
+
+or `DROP TRIGGER ledger_accounts_immutable ON ledger_accounts` (with the down migration
+recreating it) if the rule is being replaced. Only the owner role can do this, which is why the
+app role must never own tables. The owner columns (`customer_id`, `business_id`) therefore
+cannot drift; `orders.customer_id` / `business_id` can be updated, so migration 0008 adds the
+`orders_owner_change` trigger that rejects changing them while ledger entries on an account of
+a different owner reference the order.
+
 ## Roles and grants (for the deploy task, F0-10)
 
 Two kinds of database roles are used:
