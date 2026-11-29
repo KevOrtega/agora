@@ -7,3 +7,7 @@ useDefault = true
 # commits, paths, or disabledRules). If a fake fixture ever triggers a rule,
 # change the fixture so it no longer looks like a credential. Adding an
 # allowlist requires an explicit project decision and a change to the config test.
+#
+# test/secret-scan-config.test.ts enforces this strictly: the only lines allowed
+# besides comments and blank lines are exactly `[extend]` and `useDefault = true`,
+# in that order. Any other line makes the test fail.
