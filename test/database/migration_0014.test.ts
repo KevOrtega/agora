@@ -17,7 +17,7 @@ async function jobsExists(): Promise<boolean> {
 describe("migration 0014", () => {
   it("up creates the table; down drops it; up again works", async () => {
     const client = createClient(db);
-    const migrations = await loadMigrations();
+    const migrations = (await loadMigrations()).filter((m) => m.version <= "0014"); // later ones have their own tests
     await migrateUp(client, migrations);
     expect(await jobsExists()).toBe(true);
     expect(await migrateDown(client, migrations, 1)).toEqual(["0014"]);
@@ -27,7 +27,8 @@ describe("migration 0014", () => {
   });
 
   it("grants the app role select, insert and update only", async () => {
-    await migrateUp(createClient(db), await loadMigrations());
+    const migrations = (await loadMigrations()).filter((m) => m.version <= "0014"); // later ones have their own tests
+    await migrateUp(createClient(db), migrations);
     const res = await db.query<{ privilege_type: string }>(
       "SELECT privilege_type FROM information_schema.role_table_grants WHERE grantee = 'agora_app' AND table_name = 'jobs'",
     );
