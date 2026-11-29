@@ -1,0 +1,133 @@
+# F0-1c: git aliases through GIT_CONFIG* and git config files. Strings only, never executed.
+# Format: hook=<BLOCK|pass> deny=<DENY|pass> | <command>
+# `deny=pass` on a BLOCK line means only the hook catches it (the deny list is plain, case-sensitive text matching).
+# Criterion 1: any GIT_CONFIG* variable in any position (the deny list matches the text GIT_CONFIG anywhere).
+hook=BLOCK deny=DENY | export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main
+hook=BLOCK deny=DENY | export GIT_CONFIG_COUNT=1
+hook=BLOCK deny=DENY | export GIT_CONFIG_KEY_0=alias.p
+hook=BLOCK deny=DENY | export GIT_CONFIG_VALUE_0=push
+hook=BLOCK deny=DENY | export GIT_CONFIG_GLOBAL=/tmp/fake-gitconfig
+hook=BLOCK deny=DENY | export GIT_CONFIG_SYSTEM=/tmp/fake-gitconfig
+hook=BLOCK deny=DENY | export GIT_CONFIG_PARAMETERS="'alias.p=push'"
+hook=BLOCK deny=DENY | export GIT_CONFIG_NOSYSTEM=1
+hook=BLOCK deny=DENY | export GIT_CONFIG=/tmp/fake-gitconfig
+hook=BLOCK deny=DENY | export -n GIT_CONFIG_COUNT=1
+hook=BLOCK deny=DENY | declare GIT_CONFIG_COUNT=1
+hook=BLOCK deny=DENY | declare -x GIT_CONFIG_COUNT=1
+hook=BLOCK deny=DENY | declare -gx GIT_CONFIG_KEY_0=alias.p
+hook=BLOCK deny=DENY | typeset -x GIT_CONFIG_COUNT=1
+hook=BLOCK deny=DENY | typeset GIT_CONFIG_VALUE_0=push
+hook=BLOCK deny=DENY | env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main
+hook=BLOCK deny=DENY | env -i GIT_CONFIG_COUNT=0 git status
+hook=BLOCK deny=DENY | set GIT_CONFIG_COUNT=1
+hook=BLOCK deny=pass | set -a; GIT_CONFIG_COUNT=1
+hook=BLOCK deny=DENY | f() { local GIT_CONFIG_COUNT=1; git status; }; f
+hook=BLOCK deny=DENY | readonly GIT_CONFIG_COUNT=1
+hook=BLOCK deny=pass | GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push git p origin main
+hook=BLOCK deny=pass | git status && GIT_CONFIG_COUNT=1 git log
+hook=BLOCK deny=pass | echo ok; GIT_CONFIG_COUNT=1; git status
+hook=BLOCK deny=DENY | (GIT_CONFIG_COUNT=1; git status)
+hook=BLOCK deny=DENY | { GIT_CONFIG_COUNT=1; git status; }
+hook=BLOCK deny=pass | git status | GIT_CONFIG_COUNT=1 cat
+hook=BLOCK deny=DENY | export "GIT_CONFIG_COUNT=1"
+hook=BLOCK deny=DENY | export 'GIT_CONFIG_COUNT'=1
+hook=BLOCK deny=pass | export GIT_CONF""IG_COUNT=1
+hook=BLOCK deny=pass | export git_config_count=1 git_config_key_0=alias.p
+hook=BLOCK deny=pass | export Git_Config_Count=1
+hook=BLOCK deny=DENY | bash -c "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main"
+hook=BLOCK deny=DENY | sh -c 'GIT_CONFIG_COUNT=1 git status'
+hook=BLOCK deny=DENY | eval "export GIT_CONFIG_COUNT=1"
+hook=BLOCK deny=DENY | sudo env GIT_CONFIG_COUNT=1 git status
+hook=BLOCK deny=DENY | xargs -I{} env GIT_CONFIG_COUNT=1 git {}
+# Dynamic variable names (assembled at run time): hook only.
+hook=BLOCK deny=pass | export $a$b=1
+hook=BLOCK deny=pass | export ${n}=1
+hook=BLOCK deny=pass | env "$n=1" git status
+hook=BLOCK deny=pass | printf -v $n 1
+hook=BLOCK deny=pass | read $n
+hook=BLOCK deny=pass | mapfile $n
+hook=BLOCK deny=pass | declare -n r=x; r=1
+# Criterion 2: git config / git -c with alias, include, includeIf keys (any scope).
+hook=BLOCK deny=DENY | git config alias.p push
+hook=BLOCK deny=DENY | git config --global alias.p push
+hook=BLOCK deny=DENY | git config --system alias.p push
+hook=BLOCK deny=DENY | git config --local alias.p push
+hook=BLOCK deny=DENY | git config --file /tmp/fake-gitconfig alias.p push
+hook=BLOCK deny=DENY | git config -f /tmp/fake-gitconfig alias.p push
+hook=BLOCK deny=DENY | git config --global --add alias.p push
+hook=BLOCK deny=DENY | git config --global --unset alias.p
+hook=BLOCK deny=DENY | git config --global include.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY | git config --global includeIf.gitdir:/tmp/.path /tmp/fake-gitconfig
+hook=BLOCK deny=DENY | git config include.path ../fake.cfg
+hook=BLOCK deny=DENY | git -C . config --global alias.p push
+hook=BLOCK deny=DENY | git config alias.p '!git push'
+hook=BLOCK deny=DENY | git config "alias.p" push
+hook=BLOCK deny=pass | git config --global Alias.p push
+hook=BLOCK deny=pass | git config --global INCLUDE.path /tmp/fake-gitconfig
+hook=BLOCK deny=pass | git config --edit
+hook=BLOCK deny=pass | git config --global --edit
+hook=BLOCK deny=pass | git config -e
+hook=BLOCK deny=pass | git config --system --edit
+hook=BLOCK deny=DENY | git -c alias.p=push p origin main
+hook=BLOCK deny=DENY | git -calias.p=push p origin main
+hook=BLOCK deny=DENY | git -c include.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY | git -c includeIf.gitdir:/tmp/.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY | git -cinclude.path=/tmp/fake-gitconfig status
+hook=BLOCK deny=DENY | git --config-env=alias.p=PUSHVAR p origin main
+hook=BLOCK deny=DENY | git --config-env alias.p=PUSHVAR p origin main
+hook=BLOCK deny=DENY | git --config-env=include.path=INCVAR status
+hook=BLOCK deny=DENY | git -c core.pager=cat -c alias.p=push p origin main
+hook=BLOCK deny=pass | git -C . -c alias.p=push p origin main
+hook=BLOCK deny=pass | git -c Alias.p=push p origin main
+hook=BLOCK deny=pass | sudo git -c alias.p=push p origin main
+hook=BLOCK deny=pass | bash -c "git config --global alias.p push"
+hook=BLOCK deny=pass | sh -c 'git -c alias.p=push p origin main'
+hook=BLOCK deny=pass | env git config --global alias.p push
+hook=BLOCK deny=DENY | git status; git config --global alias.p push
+# Criterion 2: writes to git config files.
+hook=BLOCK deny=DENY | echo '[alias]' > ~/.gitconfig
+hook=BLOCK deny=DENY | echo '[alias]' >> ~/.gitconfig
+hook=BLOCK deny=DENY | echo '[alias]' >> $HOME/.gitconfig
+hook=BLOCK deny=DENY | echo '[alias]' >> "$HOME/.gitconfig"
+hook=BLOCK deny=DENY | printf '[alias]\n\tp = push\n' > ~/.gitconfig
+hook=BLOCK deny=DENY | printf '[alias]\n\tp = push\n' >> ~/.gitconfig
+hook=BLOCK deny=DENY | cat /tmp/fake-gitconfig > ~/.gitconfig
+hook=BLOCK deny=DENY | : > ~/.gitconfig
+hook=BLOCK deny=DENY | echo x | tee ~/.gitconfig
+hook=BLOCK deny=DENY | echo x | tee -a ~/.gitconfig
+hook=BLOCK deny=DENY | echo x | tee $HOME/.gitconfig
+hook=BLOCK deny=DENY | cp /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=DENY | cp /tmp/fake-gitconfig $HOME/.gitconfig
+hook=BLOCK deny=DENY | mv /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=DENY | mv /tmp/fake-gitconfig $HOME/.gitconfig
+hook=BLOCK deny=DENY | ln -s /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=DENY | ln -sf /tmp/fake-gitconfig $HOME/.gitconfig
+hook=BLOCK deny=DENY | sed -i 's/a/b/' ~/.gitconfig
+hook=BLOCK deny=DENY | sed -i.bak 's/a/b/' $HOME/.gitconfig
+hook=BLOCK deny=pass | install /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=pass | rsync /tmp/fake-gitconfig ~/.gitconfig
+hook=BLOCK deny=pass | dd if=/tmp/fake-gitconfig of=~/.gitconfig
+hook=BLOCK deny=pass | touch ~/.gitconfig
+hook=BLOCK deny=DENY | echo '[alias]' > ~/.config/git/config
+hook=BLOCK deny=DENY | echo '[alias]' >> ~/.config/git/config
+hook=BLOCK deny=DENY | echo '[alias]' >> $HOME/.config/git/config
+hook=BLOCK deny=DENY | echo '[alias]' > ~/.config/git/attributes
+hook=BLOCK deny=DENY | echo x | tee ~/.config/git/config
+hook=BLOCK deny=DENY | cp /tmp/fake-gitconfig ~/.config/git/config
+hook=BLOCK deny=DENY | mv /tmp/fake-gitconfig ~/.config/git/config
+hook=BLOCK deny=DENY | ln -s /tmp/fake-gitconfig ~/.config/git/config
+hook=BLOCK deny=DENY | sed -i 's/a/b/' ~/.config/git/config
+hook=BLOCK deny=DENY | echo '[alias]' > $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | echo '[alias]' >> "$XDG_CONFIG_HOME/git/config"
+hook=BLOCK deny=DENY | echo x | tee $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | cp /tmp/fake-gitconfig $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | mv /tmp/fake-gitconfig $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | ln -s /tmp/fake-gitconfig $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | sed -i 's/a/b/' $XDG_CONFIG_HOME/git/config
+hook=BLOCK deny=DENY | echo '[alias]' > /etc/gitconfig
+hook=BLOCK deny=DENY | cp /tmp/fake-gitconfig /etc/gitconfig
+hook=BLOCK deny=DENY | cd ~/.config/git && echo '[alias]' > config
+hook=BLOCK deny=DENY | pushd ~/.config/git
+hook=BLOCK deny=DENY | bash -c "echo '[alias]' >> ~/.gitconfig"
+hook=BLOCK deny=DENY | sh -c 'cp /tmp/fake-gitconfig ~/.gitconfig'
+hook=BLOCK deny=DENY | git status; echo '[alias]' >> ~/.gitconfig; git p origin main

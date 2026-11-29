@@ -26,6 +26,7 @@ const WRAPPER_CLIS = [
   "terraform", "pulumi", "oc", "supabase", "firebase", "claude",
 ];
 const SHORT_CLIS = ["fly", "helm", "aws", "az", "oc"];
+const GITCONFIG_TARGETS = ["gitconfig", ".config/git", "XDG_CONFIG_HOME*/git"];
 // Rules added after `Write(./.claude/**)`, in order.
 const NEW_RULES = [
   // F0-1b round 2 (aliases, user-level settings)
@@ -74,6 +75,15 @@ const NEW_RULES = [
   ]),
   // Deploy scripts run through runtimes and package runners (node deploy.js, npx sls deploy, deno run deploy.ts, ...)
   ...["node", "npx", "bunx", "pnpm dlx", "yarn dlx", "npm exec", "tsx", "ts-node", "deno", "bun"].map((r) => `Bash(${r} *deploy*)`),
+  // F0-1c (operator commit): GIT_CONFIG* variables, include keys, writes to git config files
+  "Bash(*GIT_CONFIG*)", "Bash(git config*include*)", "Bash(git -c*include*)",
+  ...GITCONFIG_TARGETS.map((t) => `Bash(*>*${t}*)`),
+  ...GITCONFIG_TARGETS.map((t) => `Bash(*tee*${t}*)`),
+  ...GITCONFIG_TARGETS.map((t) => `Bash(*cp *${t}*)`),
+  ...GITCONFIG_TARGETS.map((t) => `Bash(*mv *${t}*)`),
+  ...GITCONFIG_TARGETS.map((t) => `Bash(*ln *${t}*)`),
+  ...GITCONFIG_TARGETS.map((t) => `Bash(*sed -i*${t}*)`),
+  "Bash(cd *.config/git*)", "Bash(pushd *.config/git*)",
 ];
 
 // --- Port of QA's sim_deny.py (Bash rules only) ---
@@ -215,6 +225,23 @@ describe("settings.json deny rules", () => {
     });
     it.each(["aws", "/usr/bin/aws", "terraform", "/opt/bin/terraform", "oc"])("m2 deny list blocks bare command: %s", (c) => {
       expect(deniedBy(c)).not.toBeNull();
+    });
+  });
+
+  describe("F0-1c: GIT_CONFIG* and git config files", () => {
+    const probes = readProbeCases("r2_gitconfig_probes.txt").filter((p) => !p.residual);
+    it("has a meaningful number of probes", () => {
+      expect(probes.length).toBeGreaterThan(100);
+    });
+    it.each(probes.map((p) => [p.deny, p.command] as const))("probe: deny=%s | %s", (expected, cmd) => {
+      expect(deniedBy(cmd) !== null).toBe(expected === "DENY");
+    });
+    it.each(readCases("r2_gitconfig_allowed.txt"))("deny list allows: %s", (cmd) => {
+      expect(deniedBy(cmd)).toBeNull();
+    });
+    it("the exact QA M1 command is denied", () => {
+      const qa = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main";
+      expect(deniedBy(qa)).not.toBeNull();
     });
   });
 

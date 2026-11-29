@@ -1,0 +1,26 @@
+# F0-1c: legitimate commands that must stay allowed by BOTH layers (hook and deny list). Strings only.
+git status
+git log
+git log --oneline -5
+git diff
+git config --get user.name
+git config --get user.email
+git config user.name
+git config --list
+git config --global --get user.name
+git config core.autocrlf
+git -c core.pager=cat log
+git -c color.ui=never diff
+git -C . status
+cat ~/.gitconfig
+cat $HOME/.gitconfig
+grep -n user ~/.gitconfig
+cat ~/.config/git/config
+ls ~/.config/git
+export PATH=$HOME/bin:$PATH
+export NODE_ENV=test
+export PORT=3000
+FOO=bar npm test
+env FOO=bar npm test
+echo '[alias]' > /tmp/fake-config-test
+cp /tmp/a /tmp/b

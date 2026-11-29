@@ -117,6 +117,29 @@ describe("guard-bash hook: QA round 1 (M1, m1, m2, m3, m5)", () => {
   );
 });
 
+describe("guard-bash hook: F0-1c (GIT_CONFIG*, git config alias/include, git config files)", () => {
+  const probes = readProbeCases("r2_gitconfig_probes.txt").filter((p) => !p.residual);
+
+  it("has a meaningful number of probes", () => {
+    expect(probes.length).toBeGreaterThan(100);
+  });
+
+  it.each(probes.map((p) => [p.hook, p.command] as const))("probe: hook=%s | %s", (expected, cmd) => {
+    const r = bash(cmd);
+    expect(r.code).toBe(expected === "BLOCK" ? 2 : 0);
+    if (expected === "BLOCK") expect(r.stderr).toMatch(/Blocked by guard-bash hook/);
+  });
+
+  it.each(readCases("r2_gitconfig_allowed.txt"))("allows: %s", (cmd) => {
+    expect(bash(cmd).code).toBe(0);
+  });
+
+  it("blocks the exact QA M1 command", () => {
+    const qa = "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0=push; git p origin main";
+    expect(bash(qa).code).toBe(2);
+  });
+});
+
 describe("guard-bash hook: other inputs", () => {
   it("ignores non-Bash tools", () => {
     expect(runHook({ tool_name: "Read", tool_input: { file_path: "x" } }).code).toBe(0);
