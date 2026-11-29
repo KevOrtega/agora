@@ -36,7 +36,7 @@ describe("migration 0009", () => {
     const client = createClient(db);
     const migrations = await loadMigrations();
     await migrateUp(client, migrations);
-    expect(await migrateDown(client, migrations, 1)).toEqual(["0009"]);
+    expect(await migrateDown(client, migrations, 2)).toEqual(["0010", "0009"]);
     const def = await triggerDefinition();
     expect(def).not.toMatch(/FOR SHARE/);
     expect(def).toMatch(/order_customer <> account_customer/);
