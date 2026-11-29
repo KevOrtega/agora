@@ -94,6 +94,32 @@ describe("ledger entry order ownership (F0-2b criterion 4)", () => {
     });
   });
 
+  it.each(["platform_commission", "topup_clearing", "payout_clearing"])(
+    "order_id on a %s entry is accepted, and a foreign order on the customer side is rejected",
+    async (type) => {
+      const { account, ownOrder, otherOrder } = await setup();
+      const platform = await insertAccount(db, type);
+      const link = (platformOrder: string | null, customerOrder: string | null) =>
+        db.transaction(async (tx) => {
+          const t = await tx.query<{ id: string }>(
+            "INSERT INTO ledger_transactions (idempotency_key, kind) VALUES (gen_random_uuid()::text, 'adjustment') RETURNING id",
+          );
+          const id = t.rows[0]!.id;
+          await tx.query(
+            "INSERT INTO ledger_entries (transaction_id, account_id, order_id, direction, amount_minor) VALUES ($1, $2, $3, 'credit', 100)",
+            [id, platform, platformOrder],
+          );
+          await tx.query(
+            "INSERT INTO ledger_entries (transaction_id, account_id, order_id, direction, amount_minor) VALUES ($1, $2, $3, 'debit', 100)",
+            [id, account, customerOrder],
+          );
+        });
+      await link(ownOrder, ownOrder);
+      await link(otherOrder, null);
+      await expectPgError(link(ownOrder, otherOrder), { code: INTEGRITY, message: /does not belong to the customer/ });
+    },
+  );
+
   it("does not restrict accounts without a customer owner", async () => {
     const { otherOrder } = await setup();
     const business = await insertBusiness(db);
@@ -146,6 +172,24 @@ describe("application role cannot bypass immutability (F0-2b criterion 3)", () =
     ]) {
       await expectPgError(asApp(() => db.exec(sql)), { code: INSUFFICIENT_PRIVILEGE });
     }
+  });
+
+  it("can lock a ledger account row with SELECT ... FOR UPDATE (F0-3 row lock)", async () => {
+    const customer = await insertCustomer(db);
+    const account = await insertAccount(db, "customer_balance", { customerId: customer });
+    const rows = await asApp(() =>
+      db.transaction(async (tx) => tx.query("SELECT id FROM ledger_accounts WHERE id = $1 FOR UPDATE", [account])),
+    );
+    expect(rows.rows).toHaveLength(1);
+  });
+
+  it("still cannot really UPDATE a ledger account", async () => {
+    const customer = await insertCustomer(db);
+    await insertAccount(db, "customer_balance", { customerId: customer });
+    await expectPgError(asApp(() => db.exec("UPDATE ledger_accounts SET created_at = now()")), {
+      code: INTEGRITY,
+      message: /immutable/,
+    });
   });
 
   it("can do its normal work", async () => {
