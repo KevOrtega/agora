@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import "../database/slow_timeouts.js";
-import type { PGlite } from "@electric-sql/pglite";
+import { PGlite } from "@electric-sql/pglite";
 import { loadMigrations, migrateDown, migrateUp } from "../../src/modules/database/index.js";
 import { createCreditLedger, IdempotencyConflictError } from "../../src/modules/credit_ledger/index.js";
 import type { CreditLedger } from "../../src/modules/credit_ledger/index.js";
@@ -208,10 +208,11 @@ describe("persistence and ledger posting", () => {
 
 describe("migration 0013", () => {
   it("up -> down -> up", async () => {
-    const db = await freshDb();
+    const db = new PGlite();
     try {
       const client = createClient(db);
-      const migrations = await loadMigrations();
+      const migrations = (await loadMigrations()).filter((m) => m.version <= "0013"); // later ones have their own tests
+      await migrateUp(client, migrations);
       const exists = async () =>
         (await db.query("SELECT 1 FROM pg_class WHERE relname = 'business_commission_overrides'")).rows.length > 0;
       expect(await exists()).toBe(true);
